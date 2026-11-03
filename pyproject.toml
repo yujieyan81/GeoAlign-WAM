@@ -27,6 +27,7 @@ train = ["deepspeed==0.18.5; sys_platform == 'linux'", "bitsandbytes>=0.45; sys_
 dev = ["build>=1.2", "pytest>=8"]
 
 [project.urls]
+Homepage = "https://yujieyan81.github.io/GeoAlign-WAM/"
 Repository = "https://github.com/yujieyan81/GeoAlign-WAM"
 
 [tool.setuptools.package-dir]

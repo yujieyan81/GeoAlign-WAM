@@ -2,7 +2,7 @@
 
 **Geometry-aligned world-action modeling for robotic manipulation.**
 
-[Project page](https://geoalign-wam.yujieyan81.chatgpt.site) · [中文说明](README_zh.md) · [Setup](docs/SETUP.md) · [Data](docs/DATA.md) · [Method](docs/METHOD.md)
+[Project page](https://yujieyan81.github.io/GeoAlign-WAM/) · [中文说明](README_zh.md) · [Setup](docs/SETUP.md) · [Data](docs/DATA.md) · [Method](docs/METHOD.md)
 
 <img src="docs/figures/architecture.svg" alt="GeoAlign-WAM architecture" width="100%">
 

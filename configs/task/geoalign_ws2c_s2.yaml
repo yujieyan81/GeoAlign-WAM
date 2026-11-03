@@ -1,0 +1,10 @@
+# @package _global_
+# Portable alias of the archived lambda=0.05 recipe; per-device batch is lowered for first use.
+defaults:
+  - libero_4d_ws2c_lora_align_s2_1e-4
+  - _self_
+batch_size: 1
+wandb:
+  enabled: false
+  project: geoalign-wam
+  name: geoalign-ws2c-s2

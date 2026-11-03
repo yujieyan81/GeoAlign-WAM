@@ -1,0 +1,45 @@
+{
+  "status": "pass",
+  "python_files": 67,
+  "files_checked": 175,
+  "recipes": {
+    "s1": {
+      "detach": true,
+      "lambda_align": 0.05,
+      "video_size": [
+        224,
+        896
+      ]
+    },
+    "s2": {
+      "detach": false,
+      "lambda_align": 0.05,
+      "video_size": [
+        224,
+        896
+      ]
+    }
+  },
+  "checks": [
+    "python_syntax",
+    "hydra_composition",
+    "path_overrides",
+    "layout_and_gradient_contract",
+    "credential_patterns",
+    "excluded_weights_and_raw_data"
+  ],
+  "errors": [],
+  "full_model_gpu_test": false,
+  "date": "2026-11-03",
+  "editable_install": "pass (Python 3.11)",
+  "alignment_head_cpu_tests": {
+    "passed": 3,
+    "checks": [
+      "zero-initialized finite output and shape",
+      "future-latent gradient and padded-text invariance",
+      "invalid horizon and odd-width rejection"
+    ]
+  },
+  "gpu_training": "not_run",
+  "closed_loop_reproduction": "not_run"
+}

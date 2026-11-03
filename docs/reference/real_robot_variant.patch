@@ -1,0 +1,1526 @@
+--- a/src/fastwam/lora_utils.py
++++ b/src/fastwam/lora_utils.py
+@@ -11,12 +11,18 @@
+ """
+ from __future__ import annotations
+ 
++import hashlib
++import os
++
+ import torch
+ from peft import LoraConfig, inject_adapter_in_model
+ 
+ from .utils.logging_config import get_logger
+ 
+ logger = get_logger(__name__)
++
++# The 2D warm-base checkpoint intentionally omits this learned embedding.
++BASE_MISSING_ALLOWLIST = ("learnable_domain_embeddings",)
+ 
+ # PEFT re.fullmatch regex -> ONLY video expert attention projections.
+ # Skips action expert (mixtures.action.*), ffn (.0/.2), and norms (norm_q/norm_k).
+@@ -40,6 +46,11 @@
+     alpha = int(_get(lora_cfg, "alpha", 32))
+     dropout = float(_get(lora_cfg, "dropout", 0.0))
+     target = _get(lora_cfg, "target_modules", DEFAULT_TARGET)
++    if isinstance(target, str) and target == "video_action":
++        target = r".*mixtures\.(video|action)\.blocks\.\d+\.(self_attn|cross_attn)\.[qkvo]"
++    train_extras = bool(_get(lora_cfg, "train_extras", True))
++    train_scope = str(_get(lora_cfg, "train_scope", "all"))
++    allow_new_action_lora = bool(_get(lora_cfg, "allow_new_action_lora", False))
+     peft_cfg = LoraConfig(
+         r=rank,
+         lora_alpha=alpha,
+@@ -50,7 +61,7 @@
+     )
+     inject_adapter_in_model(peft_cfg, model.dit)
+     model._lora_injected = True
+-    model._lora_cfg = {"rank": rank, "alpha": alpha, "dropout": dropout, "target_modules": target}
++    model._lora_cfg = {"rank": rank, "alpha": alpha, "dropout": dropout, "target_modules": target, "train_extras": train_extras, "train_scope": train_scope, "allow_new_action_lora": allow_new_action_lora}
+     n_lora = sum(p.numel() for name, p in model.dit.named_parameters() if "lora_" in name)
+     logger.info("[LoRA] injected r=%d alpha=%d dropout=%.2f target=%s  lora_params=%.3fM",
+                 rank, alpha, dropout, str(target), n_lora / 1e6)
+@@ -62,26 +73,31 @@
+     """Freeze all; enable LoRA params + video demb + action expert + proprio encoder."""
+     model.eval()
+     model.requires_grad_(False)
++    train_scope = str((getattr(model, "_lora_cfg", None) or {}).get("train_scope", "all"))
+     n_lora = 0
+     for name, p in model.dit.named_parameters():
+         if "lora_" in name:
++            if train_scope == "action" and "mixtures.action" not in name:
++                continue
++            if train_scope == "video" and "mixtures.video" not in name:
++                continue
+             p.requires_grad_(True)
+             n_lora += 1
+-    ve = getattr(model, "video_expert", None)
+-    if ve is not None and hasattr(ve, "learnable_domain_embeddings"):
+-        ve.learnable_domain_embeddings.requires_grad_(True)
+-    ae = getattr(model, "action_expert", None)
+-    if ae is not None:
+-        ae.requires_grad_(True)
+-        ae.train()
+-    pe = getattr(model, "proprio_encoder", None)
+-    if pe is not None:
+-        pe.requires_grad_(True)
+-        pe.train()
+-    ah = getattr(model, "action_from_4d_head", None)
+-    if ah is not None:
+-        ah.requires_grad_(True)
+-        ah.train()
++    train_extras = bool((getattr(model, "_lora_cfg", None) or {}).get("train_extras", True))
++    if train_extras:
++        ve = getattr(model, "video_expert", None)
++        if ve is not None and hasattr(ve, "learnable_domain_embeddings"):
++            ve.learnable_domain_embeddings.requires_grad_(True)
++        ae = getattr(model, "action_expert", None)
++        if ae is not None:
++            ae.requires_grad_(True)
++            ae.train()
++        pe = getattr(model, "proprio_encoder", None)
++        if pe is not None:
++            pe.requires_grad_(True)
++            pe.train()
++    else:
++        logger.info("[LoRA] train_extras=False -> LoRA-only (action_expert/demb/proprio frozen)")
+     model.dit.train()  # enable LoRA dropout; base weights stay frozen via requires_grad=False
+     if n_lora == 0:
+         raise RuntimeError("[LoRA] no lora_ params trainable -- target_modules matched nothing.")
+@@ -101,9 +117,6 @@
+     pe = getattr(model, "proprio_encoder", None)
+     if pe is not None:
+         _add(pe)
+-    ah = getattr(model, "action_from_4d_head", None)
+-    if ah is not None:
+-        _add(ah)
+     return params
+ 
+ 
+@@ -113,81 +126,516 @@
+     return n_tr, n_all
+ 
+ 
++def _file_sha256(path, chunk=1 << 24):
++    digest = hashlib.sha256()
++    with open(path, "rb") as handle:
++        for block in iter(lambda: handle.read(chunk), b""):
++            digest.update(block)
++    return digest.hexdigest()
++
++
++def load_base_checkpoint_verified(model, path, compute_sha=False, spot_keys=None):
++    """Restore a full warm base into an un-injected model with strict coverage checks."""
++    if getattr(model, "_lora_injected", False):
++        raise RuntimeError("[base-load] model already LoRA-injected; load the base first")
++
++    path = os.path.abspath(str(path))
++    payload = torch.load(path, map_location="cpu")
++    if "mot" not in payload:
++        raise RuntimeError(f"[base-load] checkpoint has no 'mot' payload: {path}")
++
++    checkpoint_state = payload["mot"]
++    mot = getattr(model, "mot", None) or model.dit
++    model_state = mot.state_dict()
++    model_keys = set(model_state)
++    checkpoint_keys = set(checkpoint_state)
++
++    unexpected = sorted(checkpoint_keys - model_keys)
++    if unexpected:
++        raise RuntimeError(
++            f"[base-load] {len(unexpected)} checkpoint keys are unknown to the model: "
++            f"{unexpected[:3]}"
++        )
++    missing = sorted(model_keys - checkpoint_keys)
++    bad_missing = [
++        key for key in missing
++        if key.split(".")[-1] not in BASE_MISSING_ALLOWLIST
++    ]
++    if bad_missing:
++        raise RuntimeError(
++            f"[base-load] {len(bad_missing)} model keys are not covered by the checkpoint: "
++            f"{bad_missing[:5]}"
++        )
++    shape_mismatches = [
++        key for key in model_keys & checkpoint_keys
++        if tuple(model_state[key].shape) != tuple(checkpoint_state[key].shape)
++    ]
++    if shape_mismatches:
++        details = [
++            (
++                key,
++                tuple(model_state[key].shape),
++                tuple(checkpoint_state[key].shape),
++            )
++            for key in shape_mismatches[:3]
++        ]
++        raise RuntimeError(f"[base-load] shape mismatches: {details}")
++
++    def _coverage(prefix):
++        expected = [key for key in model_keys if prefix in key]
++        covered = [key for key in expected if key in checkpoint_keys]
++        return len(covered), len(expected)
++
++    video_covered, video_total = _coverage("mixtures.video.")
++    action_covered, action_total = _coverage("mixtures.action.")
++    attention_tensors = sum(
++        1
++        for key in checkpoint_keys
++        if "self_attn" in key or "cross_attn" in key
++    )
++    if video_total == 0 or action_total == 0:
++        raise RuntimeError(
++            f"[base-load] model has no video/action keys: "
++            f"video={video_total} action={action_total}"
++        )
++    if video_covered == 0 or action_covered == 0 or attention_tensors == 0:
++        raise RuntimeError(
++            f"[base-load] zero coverage: video {video_covered}/{video_total}, "
++            f"action {action_covered}/{action_total}, attention={attention_tensors}"
++        )
++    logger.info(
++        "[base-load] coverage video %d/%d action %d/%d | "
++        "missing(allowlisted)=%d | attn tensors in ckpt=%d",
++        video_covered,
++        video_total,
++        action_covered,
++        action_total,
++        len(missing),
++        attention_tensors,
++    )
++
++    residue = mot.load_state_dict(checkpoint_state, strict=False)
++    residue_missing = [
++        key
++        for key in residue.missing_keys
++        if key.split(".")[-1] not in BASE_MISSING_ALLOWLIST
++    ]
++    if residue_missing or residue.unexpected_keys:
++        raise RuntimeError(
++            f"[base-load] load residue: missing={residue_missing[:3]} "
++            f"unexpected={list(residue.unexpected_keys)[:3]}"
++        )
++
++    proprio = getattr(model, "proprio_encoder", None)
++    if proprio is not None:
++        if "proprio_encoder" in payload:
++            proprio.load_state_dict(payload["proprio_encoder"], strict=True)
++            logger.info("[base-load] proprio_encoder loaded from base checkpoint")
++        else:
++            logger.warning("[base-load] base checkpoint has no proprio_encoder")
++
++    if spot_keys is None:
++        covered = sorted(model_keys & checkpoint_keys)
++        video_self = [
++            key
++            for key in covered
++            if "mixtures.video." in key
++            and "self_attn" in key
++            and key.endswith(".weight")
++        ]
++        video_cross = [
++            key
++            for key in covered
++            if "mixtures.video." in key
++            and "cross_attn" in key
++            and key.endswith(".weight")
++        ]
++        action = [
++            key
++            for key in covered
++            if "mixtures.action." in key and key.endswith(".weight")
++        ]
++        spot_keys = []
++        for pool in (
++            video_self[:1],
++            video_self[len(video_self) // 2:len(video_self) // 2 + 1],
++            video_self[-1:],
++            video_cross[:1],
++            action[:1],
++            action[-1:],
++        ):
++            spot_keys.extend(pool)
++        spot_keys = list(dict.fromkeys(spot_keys))
++        video_spots = sum(
++            1 for key in spot_keys if "mixtures.video." in key
++        )
++        if video_spots < 3 or not any(
++            "mixtures.action." in key for key in spot_keys
++        ):
++            raise RuntimeError(
++                f"[base-load] spot selection is too weak: {spot_keys}"
++            )
++
++    loaded_state = mot.state_dict()
++    spots = {}
++    for key in spot_keys:
++        actual = loaded_state[key].detach().cpu()
++        expected = checkpoint_state[key].to(loaded_state[key].dtype).cpu()
++        if not torch.equal(actual, expected):
++            raise RuntimeError(f"[base-load] spot-check failed: {key}")
++        spots[key] = expected.clone()
++    logger.info(
++        "[base-load] spot-check OK on %d tensors: %s",
++        len(spots),
++        list(spots),
++    )
++
++    metadata = {
++        "path": path,
++        "size": os.path.getsize(path),
++        "sha256": _file_sha256(path) if compute_sha else None,
++        "spot": spots,
++    }
++    del payload, checkpoint_state
++    return metadata
++
++
++def verify_spot_after_inject(model, spots):
++    """Verify that PEFT injection preserved selected full-base tensors exactly."""
++    mot = getattr(model, "mot", None) or model.dit
++    state = mot.state_dict()
++    for key, expected in spots.items():
++        parts = key.rsplit(".", 1)
++        candidate = (
++            key
++            if key in state
++            else f"{parts[0]}.base_layer.{parts[1]}"
++        )
++        if candidate not in state:
++            raise RuntimeError(
++                f"[base-load] no post-injection destination for {key}"
++            )
++        actual = state[candidate].detach().cpu()
++        if not torch.equal(actual, expected.to(state[candidate].dtype)):
++            raise RuntimeError(
++                f"[base-load] post-injection spot-check failed: {candidate}"
++            )
++    logger.info(
++        "[base-load] post-injection spot-check OK (%d tensors)",
++        len(spots),
++    )
++
++
++def _restore_base_from_meta(model, base_checkpoint):
++    """Restore and verify the exact full base referenced by a LoRA v2 checkpoint."""
++    path = base_checkpoint.get("path")
++    if not path or not os.path.exists(path):
++        raise FileNotFoundError(
++            f"[LoRA-LOAD] base_checkpoint missing on disk: {path!r}"
++        )
++    size = os.path.getsize(path)
++    expected_size = base_checkpoint.get("size")
++    if expected_size is not None and int(expected_size) != size:
++        raise RuntimeError(
++            f"[LoRA-LOAD] base checkpoint size mismatch: "
++            f"disk={size} metadata={expected_size} ({path})"
++        )
++    verify_sha = (
++        bool(base_checkpoint.get("sha256"))
++        and os.environ.get("FASTWAM_SKIP_BASE_SHA", "0") != "1"
++    )
++    metadata = load_base_checkpoint_verified(
++        model,
++        path,
++        compute_sha=verify_sha,
++    )
++    if verify_sha and metadata["sha256"] != base_checkpoint["sha256"]:
++        raise RuntimeError(
++            f"[LoRA-LOAD] base checkpoint sha256 mismatch: {path}"
++        )
++    spots = metadata.pop("spot")
++    model._warm_base_checkpoint = {
++        "path": path,
++        "size": size,
++        "sha256": base_checkpoint.get("sha256"),
++    }
++    logger.info(
++        "[LoRA-LOAD] restored warm base before injection: %s "
++        "(size=%d sha_checked=%s)",
++        path,
++        size,
++        verify_sha,
++    )
++    return spots
++
++
++
++# ==== 档3 v2 loader/saver (replaces save_lora_checkpoint + load_lora_checkpoint) ====
++
++def _lora_keys(dit, expert):
++    return {n for n, _ in dit.named_parameters() if ("mixtures.%s." % expert) in n and "lora_" in n}
++
++
++def _canonicalize_base_key(k):
++    # map PEFT-wrapped '...q.base_layer.weight' -> canonical '...q.weight'
++    return k.replace(".base_layer.", ".")
++
++
++def _map_action_base_keys(model, src_keys):
++    """M2: map A's action_expert canonical keys -> the model's actual action_expert state_dict keys
++    (which may be PEFT-wrapped with .base_layer). Returns {src_key: dst_key}. Fails closed."""
++    dst_sd = model.action_expert.state_dict()
++    dst_keys = set(dst_sd.keys())
++    mapping = {}
++    used_dst = set()
++    for k in src_keys:
++        if k in dst_keys:
++            d = k
++        else:
++            # try inserting .base_layer before the final component (weight/bias)
++            parts = k.rsplit(".", 1)
++            cand = parts[0] + ".base_layer." + parts[1] if len(parts) == 2 else None
++            if cand is not None and cand in dst_keys:
++                d = cand
++            else:
++                raise RuntimeError("[v2] action base key has no destination: %s (tried %s)" % (k, cand))
++        if d in used_dst:
++            raise RuntimeError("[v2] two source keys map to same dest: %s" % d)
++        used_dst.add(d)
++        mapping[k] = d
++    # coverage: every non-lora dst base tensor must be covered
++    dst_base = {d for d in dst_keys if "lora_" not in d}
++    missing = dst_base - used_dst
++    if missing:
++        raise RuntimeError("[v2] action base coverage != 100%%: %d dst base tensors not loaded, e.g. %s"
++                           % (len(missing), sorted(missing)[:3]))
++    return mapping
++
++
++def _load_action_base(model, action_base_sd):
++    """Load action base tensors via M2 key mapping, strict full coverage."""
++    mapping = _map_action_base_keys(model, set(action_base_sd.keys()))
++    dst_sd = model.action_expert.state_dict()
++    for sk, dk in mapping.items():
++        src_t = action_base_sd[sk]
++        if tuple(dst_sd[dk].shape) != tuple(src_t.shape):
++            raise RuntimeError("[v2] action base shape mismatch %s: dst%s src%s" % (dk, tuple(dst_sd[dk].shape), tuple(src_t.shape)))
++        dst_sd[dk].data.copy_(src_t.to(dst_sd[dk].dtype))
++
++
++def _verify_action_lora_identity(model):
++    """H-A: after loading (v1), action lora must be identity-init: A nonzero, B exact zero, B@A==0."""
++    import torch as _t
++    a_norm, b_nonzero, ba_nonzero, n_a, n_b = 0.0, 0, 0, 0, 0
++    for n, p in model.dit.named_parameters():
++        if "mixtures.action" not in n or "lora_" not in n:
++            continue
++        if "lora_A" in n:
++            n_a += 1; a_norm += float(p.detach().float().norm())
++        elif "lora_B" in n:
++            n_b += 1
++            if float(p.detach().float().abs().sum()) != 0.0:
++                b_nonzero += 1
++    print("[v2-HA] action lora_A=%d (norm=%.4f) lora_B=%d nonzero_B=%d" % (n_a, a_norm, n_b, b_nonzero), flush=True)
++    if n_a == 0 or n_b == 0:
++        raise RuntimeError("[v2-HA] no action lora tensors found (n_a=%d n_b=%d) -- target/injection wrong" % (n_a, n_b))
++    if a_norm <= 0:
++        raise RuntimeError("[v2-HA] action lora_A total norm==0 -> adapter would never learn (must be random-nonzero)")
++    if b_nonzero != 0:
++        raise RuntimeError("[v2-HA] action lora_B not all-zero (%d nonzero) -> not identity init" % b_nonzero)
++    return True
++
++
+ def save_lora_checkpoint(model, path):
+-    """Save ONLY trainable tensors: LoRA adapter + demb + action expert + proprio."""
+-    sd = {"format": "fastwam_lora_v1"}
+-    sd["lora_cfg"] = getattr(model, "_lora_cfg", None)
+-    sd["lora"] = {name: p.detach().cpu() for name, p in model.dit.named_parameters() if "lora_" in name}
++    """Save fastwam_lora_v2: video_lora / action_lora / action_base(canonical) / demb / proprio / cfg / scope.
++    Self-contained: contains frozen video LoRA + trained action LoRA + frozen action base + extras."""
++    cfg = getattr(model, "_lora_cfg", None) or {}
++    sd = {"format": "fastwam_lora_v2", "adapter_cfg": cfg, "training_scope": cfg.get("train_scope", "all")}
++    dit = model.dit
++    sd["video_lora"] = {n: p.detach().cpu() for n, p in dit.named_parameters() if "mixtures.video." in n and "lora_" in n}
++    sd["action_lora"] = {n: p.detach().cpu() for n, p in dit.named_parameters() if "mixtures.action." in n and "lora_" in n}
++    ae = getattr(model, "action_expert", None)
++    if ae is not None:
++        # canonical base keys (strip .base_layer), exclude lora tensors
++        ab = {}
++        for k, v in ae.state_dict().items():
++            if "lora_" in k:
++                continue
++            ab[_canonicalize_base_key(k)] = v.detach().cpu()
++        sd["action_base"] = ab
+     ve = getattr(model, "video_expert", None)
+     if ve is not None and hasattr(ve, "learnable_domain_embeddings"):
+         sd["demb"] = ve.learnable_domain_embeddings.detach().cpu()
+-    ae = getattr(model, "action_expert", None)
+-    if ae is not None:
+-        sd["action_expert"] = {k: v.detach().cpu() for k, v in ae.state_dict().items()}
+     pe = getattr(model, "proprio_encoder", None)
+     if pe is not None:
+         sd["proprio"] = {k: v.detach().cpu() for k, v in pe.state_dict().items()}
+-    ah = getattr(model, "action_from_4d_head", None)
+-    if ah is not None:
+-        sd["action_from_4d_head"] = {k: v.detach().cpu() for k, v in ah.state_dict().items()}
++    base_checkpoint = getattr(model, "_warm_base_checkpoint", None)
++    if base_checkpoint is not None:
++        sd["base_checkpoint"] = {
++            "path": base_checkpoint["path"],
++            "size": base_checkpoint["size"],
++            "sha256": base_checkpoint.get("sha256"),
++        }
+     torch.save(sd, path)
+     return path
+ 
+ 
+-def load_lora_checkpoint(model, path, lora_cfg=None):
+-    """Inject LoRA (if needed) then load trainable tensors from a fastwam_lora_v1 checkpoint."""
+-    sd = torch.load(path, map_location="cpu")
+-    if not getattr(model, "_lora_injected", False):
+-        inject_lora(model, lora_cfg or sd.get("lora_cfg") or {})
++def _load_v1_legacy_checkpoint(model, sd, allow_new_action_lora):
++    """v1 (video-only) -> current model. sd['lora'] = video LoRA only; sd['action_expert'] = action base."""
+     _res = model.dit.load_state_dict(sd["lora"], strict=False)
+-    _model_lora_keys = {_n for _n, _ in model.dit.named_parameters() if "lora_" in _n}
+-    _saved_lora_keys = set(sd["lora"].keys())
+-    _missing_lora = _model_lora_keys - _saved_lora_keys
+-    _extra_lora = _saved_lora_keys - _model_lora_keys
+-    if _missing_lora or _extra_lora:
+-        raise RuntimeError(
+-            "[LoRA-LOAD] incomplete/mismatched LoRA adapter load: missing=%d extra=%d "
+-            "(saved=%d model=%d). The checkpoint's LoRA rank/alpha/target likely differ from "
+-            "the injection config -- a silent strict=False partial-load would leave untrained "
+-            "LoRA on some layers. sample_missing=%s sample_extra=%s" % (
+-                len(_missing_lora), len(_extra_lora), len(_saved_lora_keys), len(_model_lora_keys),
+-                sorted(_missing_lora)[:2], sorted(_extra_lora)[:2],
+-            )
+-        )
+-    _unexp = list(getattr(_res, "unexpected_keys", []))
+-    _nzB = sum(1 for _n, _p in model.dit.named_parameters() if "lora_B" in _n and float(_p.detach().float().abs().sum()) > 0)
+-    _demb_n = float(model.video_expert.learnable_domain_embeddings.detach().float().norm()) if getattr(model, "video_expert", None) is not None and hasattr(model.video_expert, "learnable_domain_embeddings") else -1
+-    print(f"[LoRA-LOAD] saved_lora={len(sd['lora'])} unexpected={len(_unexp)} nonzero_lora_B_in_model={_nzB} demb_norm_preExtras={_demb_n:.3f}", flush=True)
+-    if _unexp[:1]: print(f"[LoRA-LOAD] sample unexpected key: {_unexp[0]}", flush=True)
+-    if _nzB == 0:
+-        _mk = [n for n,_ in model.dit.named_parameters() if "lora_B" in n][:1]
+-        print(f"[LoRA-LOAD] sample MODEL lora_B key: {_mk[0] if _mk else None}", flush=True)
++    model_video = _lora_keys(model.dit, "video")
++    model_action = _lora_keys(model.dit, "action")
++    saved = set(sd["lora"].keys())
++    # saved must be exactly the video keys
++    if saved != model_video:
++        raise RuntimeError("[v1] saved lora keys != model video lora keys (missing=%d extra=%d)"
++                           % (len(model_video - saved), len(saved - model_video)))
++    missing_action = model_action - saved  # all action lora (model has, ckpt doesn't)
++    if missing_action:
++        if not allow_new_action_lora:
++            raise RuntimeError("[v1] model has %d action LoRA keys not in v1 ckpt; set allow_new_action_lora=true to migrate"
++                               % len(missing_action))
++        if missing_action != model_action:
++            raise RuntimeError("[v1] unexpected partial action lora missing set")
++    # extras
+     if "demb" in sd and getattr(model, "video_expert", None) is not None:
+         model.video_expert.learnable_domain_embeddings.data.copy_(sd["demb"])
+     if "action_expert" in sd and getattr(model, "action_expert", None) is not None:
+-        model.action_expert.load_state_dict(sd["action_expert"])
++        _load_action_base(model, sd["action_expert"])
+     if "proprio" in sd and getattr(model, "proprio_encoder", None) is not None:
+         model.proprio_encoder.load_state_dict(sd["proprio"])
+-    ah = getattr(model, "action_from_4d_head", None)
+-    if ah is not None:
+-        if "action_from_4d_head" in sd:
+-            ah.load_state_dict(sd["action_from_4d_head"], strict=True)
+-        else:
+-            logger.warning("[LoRA] checkpoint has no `action_from_4d_head`; keeping fresh head params.")
+-    elif "action_from_4d_head" in sd:
+-        logger.warning("[LoRA] checkpoint contains `action_from_4d_head` but align head is disabled; ignoring.")
+-    try:
+-        import torch as _t
+-        _da = float(model.video_expert.learnable_domain_embeddings.detach().float().norm())
+-        _aek = list(sd.get("action_expert", {}).keys()); _ae_ok=False
+-        if _aek:
+-            _msd = model.action_expert.state_dict(); _k0=_aek[0]
+-            _ae_ok = _k0 in _msd and bool(_t.allclose(_msd[_k0].detach().float().cpu(), sd["action_expert"][_k0].float(), atol=1e-4))
+-        _pk = list(sd.get("proprio", {}).keys()); _pp_ok=False
+-        if _pk and getattr(model,"proprio_encoder",None) is not None:
+-            _pp_ok = bool(_t.allclose(model.proprio_encoder.state_dict()[_pk[0]].detach().float().cpu(), sd["proprio"][_pk[0]].float(), atol=1e-4))
+-        print(f"[LoRA-LOAD2] demb_after_copy={_da:.3f}  action_expert_match={_ae_ok}  proprio_match={_pp_ok}", flush=True)
+-    except Exception as _e:
+-        print(f"[LoRA-LOAD2] verify err: {_e}", flush=True)
++    if allow_new_action_lora and model_action:
++        _verify_action_lora_identity(model)
++    logger.info("[LoRA] v1->current migrated (video lora + action base loaded; action lora identity-init)")
++
++
++def _load_v2_checkpoint(model, sd):
++    """v2 (video+action) -> current model."""
++    dit = model.dit
++    both = {}
++    both.update(sd.get("video_lora", {})); both.update(sd.get("action_lora", {}))
++    _res = dit.load_state_dict(both, strict=False)
++    model_lora = {n for n, _ in dit.named_parameters() if "lora_" in n}
++    saved_lora = set(both.keys())
++    if model_lora != saved_lora:
++        raise RuntimeError("[v2] lora key mismatch missing=%d extra=%d" % (len(model_lora - saved_lora), len(saved_lora - model_lora)))
++    if "action_base" in sd and getattr(model, "action_expert", None) is not None:
++        _load_action_base(model, sd["action_base"])
++    if "demb" in sd and getattr(model, "video_expert", None) is not None:
++        model.video_expert.learnable_domain_embeddings.data.copy_(sd["demb"])
++    if "proprio" in sd and getattr(model, "proprio_encoder", None) is not None:
++        model.proprio_encoder.load_state_dict(sd["proprio"])
++    logger.info("[LoRA] v2 loaded (video+action lora + action base + extras)")
++
++
++def lora_parameter_fingerprint(model):
++    """Return a compact fingerprint for detecting silent adapter resets."""
++    totals = {
++        "keys": 0,
++        "numel": 0,
++        "a_numel": 0,
++        "b_numel": 0,
++        "a_sq_norm": 0.0,
++        "b_sq_norm": 0.0,
++    }
++    for name, parameter in model.dit.named_parameters():
++        if "lora_" not in name:
++            continue
++        values = parameter.detach().float()
++        numel = int(values.numel())
++        totals["keys"] += 1
++        totals["numel"] += numel
++        if "lora_A" in name:
++            totals["a_numel"] += numel
++            totals["a_sq_norm"] += float(torch.sum(values * values).item())
++        elif "lora_B" in name:
++            totals["b_numel"] += numel
++            totals["b_sq_norm"] += float(torch.sum(values * values).item())
++    totals["a_norm"] = totals["a_sq_norm"] ** 0.5
++    totals["b_norm"] = totals["b_sq_norm"] ** 0.5
++    return totals
++
++
++def assert_lora_fingerprint_close(expected, actual, *, label, rtol=2e-3, atol=2e-4):
++    """Fail if adapter identity changed outside an optimizer step."""
++    for key in ("keys", "numel", "a_numel", "b_numel"):
++        if int(expected[key]) != int(actual[key]):
++            raise RuntimeError(
++                f"[LoRA-AUDIT] {label}: fingerprint count mismatch for {key}: "
++                f"expected={expected[key]} actual={actual[key]}"
++            )
++    for key in ("a_norm", "b_norm"):
++        expected_value = float(expected[key])
++        actual_value = float(actual[key])
++        tolerance = atol + rtol * abs(expected_value)
++        if abs(actual_value - expected_value) > tolerance:
++            raise RuntimeError(
++                f"[LoRA-AUDIT] {label}: {key} changed without optimization: "
++                f"expected={expected_value:.8f} actual={actual_value:.8f} "
++                f"tolerance={tolerance:.8f}"
++            )
++
++
++def _verify_loaded_lora_tensors(model, saved_lora):
++    parameters = dict(model.dit.named_parameters())
++    missing = set(saved_lora) - set(parameters)
++    if missing:
++        raise RuntimeError(
++            f"[LoRA-AUDIT] checkpoint tensors have no model destination: "
++            f"count={len(missing)} examples={sorted(missing)[:3]}"
++        )
++    mismatched = []
++    for name, source in saved_lora.items():
++        target = parameters[name].detach()
++        expected = source.to(device=target.device, dtype=target.dtype)
++        if not torch.equal(target, expected):
++            max_abs = float((target - expected).abs().max().item())
++            mismatched.append((name, max_abs))
++            if len(mismatched) >= 3:
++                break
++    if mismatched:
++        raise RuntimeError(
++            f"[LoRA-AUDIT] checkpoint load did not reach live model parameters: {mismatched}"
++        )
++    fingerprint = lora_parameter_fingerprint(model)
++    model._last_lora_checkpoint_fingerprint = fingerprint
++    logger.info(
++        "[LoRA-AUDIT] exact checkpoint match: keys=%d A_norm=%.6f B_norm=%.6f",
++        fingerprint["keys"],
++        fingerprint["a_norm"],
++        fingerprint["b_norm"],
++    )
++
++
++def load_lora_checkpoint(model, path, lora_cfg=None):
++    """Restore the referenced full base, then inject and load the LoRA checkpoint."""
++    sd = torch.load(path, map_location="cpu")
++    base_spots = None
++    base_checkpoint = sd.get("base_checkpoint")
++    if base_checkpoint is not None:
++        if getattr(model, "_lora_injected", False):
++            raise RuntimeError(
++                "[LoRA-LOAD] checkpoint references a full base, but the model is "
++                "already LoRA-injected; base restoration must happen first"
++            )
++        base_spots = _restore_base_from_meta(model, base_checkpoint)
++    if not getattr(model, "_lora_injected", False):
++        inject_lora(model, lora_cfg or sd.get("lora_cfg") or sd.get("adapter_cfg") or {})
++    if base_spots is not None:
++        verify_spot_after_inject(model, base_spots)
++    # read the migration gate from the PERSISTED cfg (trainer resume calls without lora_cfg)
++    allow_new_action_lora = bool((getattr(model, "_lora_cfg", None) or {}).get("allow_new_action_lora", False))
++    fmt = sd.get("format")
++    if fmt == "fastwam_lora_v2":
++        _load_v2_checkpoint(model, sd)
++        saved_lora = {}
++        saved_lora.update(sd.get("video_lora", {}))
++        saved_lora.update(sd.get("action_lora", {}))
++    elif fmt == "fastwam_lora_v1":
++        _load_v1_legacy_checkpoint(model, sd, allow_new_action_lora)
++        saved_lora = sd["lora"]
++    else:
++        raise RuntimeError("[LoRA-LOAD] unknown checkpoint format: %r" % fmt)
++    _verify_loaded_lora_tensors(model, saved_lora)
+     logger.info("[LoRA] loaded adapter+extras from %s", path)
+     return model
+--- a/src/fastwam/models/wan22/fastwam.py
++++ b/src/fastwam/models/wan22/fastwam.py
+@@ -9,7 +9,6 @@
+ from fastwam.utils.logging_config import get_logger
+ 
+ from .action_dit import ActionDiT
+-from .action_from_4d import ActionFrom4DHead
+ from .helpers.loader import load_wan22_ti2v_5b_components
+ from .mot import MoT
+ from .schedulers.scheduler_continuous import WanContinuousFlowMatchScheduler
+@@ -43,9 +42,6 @@
+         pm_latent_mean: Optional[float] = None,
+         pm_latent_std: Optional[float] = None,
+         pm_latent_norm_enabled: bool = False,
+-        loss_lambda_align: float = 0.0,
+-        align_detach_4d: bool = True,
+-        align_head_config: Optional[dict] = None,
+     ):
+         super().__init__()
+         self.video_expert = video_expert
+@@ -104,20 +100,6 @@
+         self.torch_dtype = torch_dtype
+         self.loss_lambda_video = float(loss_lambda_video)
+         self.loss_lambda_action = float(loss_lambda_action)
+-
+-        # Scheme-C alignment: predicted clean 4D latent -> action-flow velocity (training aux).
+-        # Head is registered ONLY when enabled so the baseline state_dict stays byte-identical
+-        # (same convention as demb: missing key == intentionally absent).
+-        self.loss_lambda_align = float(loss_lambda_align)
+-        self.align_detach_4d = bool(align_detach_4d)
+-        self.action_from_4d_head = None
+-        if self.loss_lambda_align > 0.0:
+-            if align_head_config is None:
+-                raise ValueError(
+-                    "loss_lambda_align > 0 requires `align_head_config` "
+-                    "(fail-fast; no silent default head)"
+-                )
+-            self.action_from_4d_head = ActionFrom4DHead(**align_head_config).to(torch_dtype)
+ 
+         self.to(self.device)
+ 
+@@ -148,9 +130,6 @@
+         pm_latent_mean: Optional[float] = None,
+         pm_latent_std: Optional[float] = None,
+         pm_latent_norm_enabled: bool = False,
+-        loss_lambda_align: float = 0.0,
+-        align_detach_4d: bool = True,
+-        align_head_config: Optional[dict] = None,
+     ):
+         if video_dit_config is None:
+             raise ValueError("`video_dit_config` is required for FastWAM.from_wan22_pretrained().")
+@@ -211,9 +190,6 @@
+             pm_latent_mean=pm_latent_mean,
+             pm_latent_std=pm_latent_std,
+             pm_latent_norm_enabled=pm_latent_norm_enabled,
+-            loss_lambda_align=loss_lambda_align,
+-            align_detach_4d=align_detach_4d,
+-            align_head_config=align_head_config,
+         )
+         model.model_paths = {
+             "video_dit": components.dit_path,
+@@ -440,14 +416,6 @@
+             _ids = _ids.tolist() if torch.is_tensor(_ids) else list(_ids)
+             _ls = [torch.load(os.path.join(_lcd, "%03d" % (int(_ix) // 1000), "%07d.pt" % int(_ix)), map_location="cpu") for _ix in _ids]
+             input_latents = torch.stack(_ls).to(device=self.device, dtype=self.torch_dtype, non_blocking=True)
+-            # Shape guard: cached latents are loaded by idx only -- a cache built for a different
+-            # data config (e.g. 1-view 448w vs 2-cam 896w) would otherwise train silently wrong.
+-            _exp_h, _exp_w = height // 16, width // 16
+-            if input_latents.shape[-2] != _exp_h or input_latents.shape[-1] != _exp_w:
+-                raise ValueError(
+-                    f"LATENT_CACHE_DIR={_lcd} latents {tuple(input_latents.shape[-2:])} do not match "
+-                    f"video {height}x{width} (expected latent {_exp_h}x{_exp_w}) -- wrong cache for this data config."
+-                )
+         else:
+             input_video = video.to(device=self.device, dtype=self.torch_dtype, non_blocking=True)
+             input_latents = self._encode_video_latents(input_video, tiled=tiled)
+@@ -658,25 +626,6 @@
+ 
+         pred_action = self.action_expert.post_dit(tokens_out["action"], action_pre)
+ 
+-        # Scheme-C alignment: reconstruct the predicted clean 4D latent from the flow
+-        # prediction BEFORE the fuse slicing below.
+-        # x_tau = (1-sigma)*x0 + sigma*eps and v = eps - x0  =>  x0_hat = x_tau - sigma*v_hat.
+-        align_obs_latent = None
+-        align_future_latent = None
+-        if self.action_from_4d_head is not None:
+-            sigma_video = (
+-                timestep_video.to(latents.dtype)
+-                / float(self.train_video_scheduler.num_train_timesteps)
+-            ).view(-1, 1, 1, 1, 1)
+-            z4d_pred = latents - sigma_video * pred_video
+-            # Future frames only; the clean GT first frame is the current observation o_t
+-            # (it is already the conditioning input, so feeding it is leakage-free).
+-            align_future_latent = z4d_pred[:, :, 1:]
+-            align_obs_latent = input_latents[:, :, 0:1].detach()
+-            if self.align_detach_4d:
+-                # Stage 1 diagnostic: train the head only, no gradient into the video branch.
+-                align_future_latent = align_future_latent.detach()
+-
+         include_initial_video_step = inputs["first_frame_latents"] is None
+         if inputs["first_frame_latents"] is not None:
+             pred_video = pred_video[:, :, 1:]
+@@ -737,58 +686,6 @@
+         )
+         loss_action = (action_loss_per_sample * action_weight).mean()
+ 
+-        # Scheme-C alignment loss: predict the SAME action-flow velocity target from the
+-        # predicted clean 4D latent (same noisy_action/timestep as the main action branch,
+-        # same masking/weighting). No agree loss.
+-        loss_align = None
+-        _align_extra = {}
+-        if self.action_from_4d_head is not None:
+-            pred_align = self.action_from_4d_head(
+-                noisy_action=noisy_action,
+-                timestep=timestep_action,
+-                obs_latent=align_obs_latent,
+-                future_latent=align_future_latent,
+-                context=context,
+-                context_mask=context_mask,
+-            )
+-            align_loss_token = F.mse_loss(
+-                pred_align.float(), target_action.float(), reduction="none"
+-            ).mean(dim=2)  # [B, T]
+-            if action_is_pad is not None:
+-                _avalid = (~action_is_pad).to(device=align_loss_token.device, dtype=align_loss_token.dtype)
+-                _avalid_sum = _avalid.sum(dim=1).clamp(min=1.0)
+-                align_loss_per_sample = (align_loss_token * _avalid).sum(dim=1) / _avalid_sum
+-            else:
+-                align_loss_per_sample = align_loss_token.mean(dim=1)
+-            loss_align = (align_loss_per_sample * action_weight).mean()
+-            with torch.no_grad():
+-                _pa = pred_align.float()
+-                _ta = target_action.float()
+-                if action_is_pad is not None:
+-                    # Zero padded steps so they contribute nothing to the cosine
+-                    # (align_cos is a Stage-1 pass criterion; keep it pad-clean).
+-                    _pad_mask = (~action_is_pad).to(_pa.dtype).unsqueeze(-1)
+-                    _pa = _pa * _pad_mask
+-                    _ta = _ta * _pad_mask
+-                _align_extra["align_cos"] = float(
+-                    F.cosine_similarity(_pa.flatten(1), _ta.flatten(1), dim=1).mean().item()
+-                )
+-                # sigma_video buckets: lo ~ z0_hat near GT latent, hi ~ fully model-imagined.
+-                _sig = (
+-                    timestep_video.float() / float(self.train_video_scheduler.num_train_timesteps)
+-                ).to(align_loss_per_sample.device)
+-                # Always emit all bucket keys (NaN when empty): loss_dict keys must be
+-                # identical across ranks, otherwise the trainer's per-key gather()
+-                # collectives desynchronize. Trainer nanmean-reduces, so empty-bucket
+-                # ranks drop out of the average exactly.
+-                for _tag, _lo, _hi in (("lo", 0.0, 0.33), ("mid", 0.33, 0.66), ("hi", 0.66, 1.01)):
+-                    _m = (_sig >= _lo) & (_sig < _hi)
+-                    _align_extra[f"loss_align_sig_{_tag}"] = (
+-                        float(align_loss_per_sample[_m].mean().item())
+-                        if bool(_m.any())
+-                        else float("nan")
+-                    )
+-
+         # per-dim action loss (monitoring only; NOT added to total loss).
+         _adim = F.mse_loss(pred_action.float(), target_action.float(), reduction="none")  # [B,T,D]
+         if action_is_pad is not None:
+@@ -808,10 +705,6 @@
+             **_vid_extra,
+             **_act_dim_extra,
+         }
+-        if loss_align is not None:
+-            loss_total = loss_total + self.loss_lambda_align * loss_align
+-            loss_dict["loss_align"] = self.loss_lambda_align * float(loss_align.detach().item())
+-            loss_dict.update(_align_extra)
+         return loss_total, loss_dict
+ 
+     @torch.no_grad()
+@@ -988,7 +881,6 @@
+         rand_device: str = "cpu",
+         tiled: bool = False,
+         test_action_with_infer_action: bool = True,
+-        return_align_action: bool = False,
+     ) -> dict[str, Any]:
+         self.eval()
+         if test_action_with_infer_action:
+@@ -1145,43 +1037,10 @@
+                     f"Action from infer_joint and infer_action differ with max abs diff {max_abs_diff:.6f}. "
+                 )
+ 
+-        # Arm-3 (Scheme-C align head): imagined clean 4D latent -> ActionFrom4DHead flow ODE.
+-        # Placed after the joint loop so `action_out` (arm-1) is byte-identical to the
+-        # no-align path; `latents_video` is clean here (final scheduler.step + first-frame
+-        # re-pin above): frame 0 == clean o_t, frames 1: == imagined future.
+-        align_action_out = None
+-        if return_align_action and self.action_from_4d_head is not None:
+-            align_generator = None if seed is None else torch.Generator(device=rand_device).manual_seed(seed)
+-            latents_align = torch.randn(
+-                (1, action_horizon, latents_action.shape[-1]),
+-                generator=align_generator,
+-                device=rand_device,
+-                dtype=torch.float32,
+-            ).to(device=self.device, dtype=self.torch_dtype)
+-            # clone: mechanically guarantee the head cannot mutate the latents that
+-            # _decode_latents consumes below (head forward is functional, this enforces it).
+-            align_obs_latent = first_frame_latents.clone()
+-            align_future_latent = latents_video[:, :, 1:].clone()
+-            for step_t_action, step_delta_action in zip(infer_timesteps_action, infer_deltas_action):
+-                timestep_align = step_t_action.unsqueeze(0).to(dtype=latents_align.dtype, device=self.device)
+-                pred_align = self.action_from_4d_head(
+-                    noisy_action=latents_align,
+-                    timestep=timestep_align,
+-                    obs_latent=align_obs_latent,
+-                    future_latent=align_future_latent,
+-                    context=context,
+-                    context_mask=context_mask,
+-                )
+-                latents_align = self.infer_action_scheduler.step(pred_align, step_delta_action, latents_align)
+-            align_action_out = latents_align[0].detach().to(device="cpu", dtype=torch.float32)
+-
+-        out = {
++        return {
+             "video": self._decode_latents(latents_video, tiled=tiled),
+             "action": action_out,
+         }
+-        if align_action_out is not None:
+-            out["align_action"] = align_action_out
+-        return out
+ 
+     @torch.no_grad()
+     def infer_action(
+@@ -1734,11 +1593,7 @@
+         seed: Optional[int] = None,
+         rand_device: str = "cpu",
+         tiled: bool = False,
+-        return_align_action: bool = False,
+     ):
+-        # Forward the align kwarg only when requested: subclass infer_joint overrides
+-        # (fastwam_joint / fastwam_idm) keep their old signatures and must never see it.
+-        extra_kwargs = {"return_align_action": True} if return_align_action else {}
+         return self.infer_joint(
+             prompt=prompt,
+             input_image=input_image,
+@@ -1755,7 +1610,6 @@
+             seed=seed,
+             rand_device=rand_device,
+             tiled=tiled,
+-            **extra_kwargs,
+         )
+ 
+     def save_checkpoint(self, path, optimizer=None, step=None):
+@@ -1766,20 +1620,12 @@
+         }
+         if self.proprio_encoder is not None:
+             payload["proprio_encoder"] = self.proprio_encoder.state_dict()
+-        if self.action_from_4d_head is not None:
+-            payload["action_from_4d_head"] = self.action_from_4d_head.state_dict()
+         if optimizer is not None:
+             payload["optimizer"] = optimizer.state_dict()
+         torch.save(payload, path)
+ 
+     def load_checkpoint(self, path, optimizer=None):
+         payload = torch.load(path, map_location="cpu")
+-        if isinstance(payload, dict) and payload.get("format") == "fastwam_lora_v1":
+-            # LoRA weights checkpoint (.lora.pt): route to lora_utils so resume/inference
+-            # from a LoRA run works (adapter + demb + action expert + proprio + align head).
+-            from fastwam import lora_utils
+-            lora_utils.load_lora_checkpoint(self, path)
+-            return payload
+         if "mot" in payload:
+             self.mot.load_state_dict(payload["mot"], strict=False)
+         elif "dit" in payload:
+@@ -1795,18 +1641,6 @@
+         elif "proprio_encoder" in payload:
+             logger.warning("Checkpoint contains `proprio_encoder` weights but current model has `proprio_dim=None`; ignoring.")
+ 
+-        if self.action_from_4d_head is not None:
+-            if "action_from_4d_head" in payload:
+-                self.action_from_4d_head.load_state_dict(payload["action_from_4d_head"], strict=True)
+-            else:
+-                logger.warning(
+-                    "Checkpoint has no `action_from_4d_head` weights; keeping current (fresh) head params."
+-                )
+-        elif "action_from_4d_head" in payload:
+-            logger.warning(
+-                "Checkpoint contains `action_from_4d_head` weights but align head is disabled; ignoring."
+-            )
+-
+         if optimizer is not None and "optimizer" in payload:
+             optimizer.load_state_dict(payload["optimizer"])
+         return payload
+--- a/src/fastwam/models/wan22/fastwam_idm.py
++++ b/src/fastwam/models/wan22/fastwam_idm.py
+@@ -284,14 +284,8 @@
+         rand_device: str = "cpu",
+         tiled: bool = False,
+         test_action_with_infer_action: bool = True,
+-        return_align_action: bool = False,
+     ) -> dict[str, Any]:
+         del negative_prompt, text_cfg_scale, test_action_with_infer_action
+-        if return_align_action:
+-            logger.warning(
+-                "`FastWAMIDM.infer_joint` does not implement the Scheme-C align-action arm; "
+-                "`return_align_action=True` is ignored."
+-            )
+         self.eval()
+ 
+         if action is not None:
+--- a/src/fastwam/models/wan22/fastwam_joint.py
++++ b/src/fastwam/models/wan22/fastwam_joint.py
+@@ -67,7 +67,6 @@
+         rand_device: str = "cpu",
+         tiled: bool = False,
+         test_action_with_infer_action: bool = True,
+-        return_align_action: bool = False,
+     ) -> dict[str, Any]:
+         if test_action_with_infer_action:
+             logger.warning(
+@@ -91,7 +90,6 @@
+             rand_device=rand_device,
+             tiled=tiled,
+             test_action_with_infer_action=False,
+-            return_align_action=return_align_action,
+         )
+ 
+     @torch.no_grad()
+--- a/src/fastwam/runtime.py
++++ b/src/fastwam/runtime.py
+@@ -89,7 +89,6 @@
+     pm_latent_mean: float | None = None,
+     pm_latent_std: float | None = None,
+     pm_latent_norm_enabled: bool = False,
+-    align_head_config=None,
+     mot_checkpoint_mixed_attn: bool = True,
+     redirect_common_files: bool = True,
+     model_dtype: torch.dtype = torch.bfloat16,
+@@ -136,11 +135,6 @@
+         loss = {}
+     if not isinstance(loss, dict):
+         raise ValueError(f"`loss` must be dict-like, got {type(loss)}")
+-
+-    if isinstance(align_head_config, DictConfig):
+-        align_head_config = OmegaConf.to_container(align_head_config, resolve=True)
+-    if align_head_config is not None and not isinstance(align_head_config, dict):
+-        raise ValueError(f"`align_head_config` must resolve to a dict or None, got {type(align_head_config)}")
+ 
+     return FastWAM.from_wan22_pretrained(
+         device=device,
+@@ -167,9 +161,6 @@
+         pm_latent_mean=pm_latent_mean,
+         pm_latent_std=pm_latent_std,
+         pm_latent_norm_enabled=pm_latent_norm_enabled,
+-        loss_lambda_align=float(loss.get("lambda_align", 0.0)),
+-        align_detach_4d=bool(loss.get("align_detach_4d", True)),
+-        align_head_config=align_head_config,
+     )
+ 
+ 
+--- a/src/fastwam/trainer.py
++++ b/src/fastwam/trainer.py
+@@ -3,7 +3,6 @@
+ import inspect
+ import os
+ import re
+-import shutil
+ from math import ceil
+ from pathlib import Path
+ import time
+@@ -85,9 +84,38 @@
+         # Freeze non-trainable modules before optimizer/deepspeed initialization.
+         # This keeps DiT (+ optional proprio encoder) as trainable when ZeRO builds optimizer state.
+         self._lora_enabled = bool(self.cfg.get("lora", None)) and bool(self.cfg.lora.get("enabled", False))
++        self._lora_resume_preloaded = False
++        self._lora_pre_prepare_fingerprint = None
+         if self._lora_enabled:
+-            # lora_utils covers `action_from_4d_head` (train-mode/params/save/load), same as action_expert.
+-            lora_utils.inject_lora(self.model, self.cfg.lora)
++            # Weight-only LoRA warm starts must happen before optimizer and DeepSpeed
++            # initialization. A v2 checkpoint may also reference a full warm base,
++            # which must be restored before PEFT injection renames attention weights.
++            _resume_path = None
++            if self.resume not in (None, "", "null"):
++                _resume_path = Path(str(self.resume))
++            if (
++                _resume_path is not None
++                and _resume_path.is_file()
++                and str(_resume_path).endswith(".lora.pt")
++            ):
++                lora_utils.load_lora_checkpoint(
++                    self.model,
++                    str(_resume_path),
++                    lora_cfg=self.cfg.lora,
++                )
++                lora_utils.set_lora_train_mode(self.model)
++                self._lora_resume_preloaded = True
++                self._lora_pre_prepare_fingerprint = lora_utils.lora_parameter_fingerprint(self.model)
++                logger.info(
++                    "[LoRA-AUDIT] preloaded warm start before optimizer/DeepSpeed: "
++                    "keys=%d A_norm=%.6f B_norm=%.6f path=%s",
++                    self._lora_pre_prepare_fingerprint["keys"],
++                    self._lora_pre_prepare_fingerprint["a_norm"],
++                    self._lora_pre_prepare_fingerprint["b_norm"],
++                    _resume_path,
++                )
++            else:
++                lora_utils.inject_lora(self.model, self.cfg.lora)
+             trainable_params = lora_utils.lora_trainable_params(self.model)
+             _ntr, _nall = lora_utils.lora_trainable_report(self.model)
+             logger.info("[LoRA] trainable=%.2fM / total=%.2fM (%.3f%%)", _ntr/1e6, _nall/1e6, 100.0*_ntr/max(_nall, 1))
+@@ -97,20 +125,93 @@
+             proprio_encoder = getattr(self.model, "proprio_encoder", None)
+             if proprio_encoder is not None:
+                 trainable_params.extend(list(proprio_encoder.parameters()))
+-            align_head = getattr(self.model, "action_from_4d_head", None)
+-            if align_head is not None:
+-                trainable_params.extend(list(align_head.parameters()))
+-        self.optimizer = bitsandbytes.optim.AdamW8bit(
+-            trainable_params,
+-            lr=self.learning_rate,
+-            weight_decay=self.weight_decay,
+-            betas=(0.9, 0.95),
+-        )
++        # --- C3: fail-fast trainable-bucket audit (t8 LoRA-only experiment) ---
++        _train_extras = True
++        if self._lora_enabled:
++            _train_extras = bool((getattr(self.model, "_lora_cfg", None) or {}).get("train_extras", True))
++        def _bucket(n):
++            if "lora_" in n:
++                if "mixtures.action" in n or "action_expert" in n: return "action_lora"
++                if "mixtures.video" in n or "video_expert" in n: return "video_lora"
++                return "lora_other"
++            if "action_expert" in n or "mixtures.action" in n: return "action_base"
++            if "learnable_domain_embeddings" in n: return "demb"
++            if "proprio_encoder" in n: return "proprio"
++            return "frozen_base"
++        from collections import Counter as _Cnt
++        _tr_numel, _tr_tensors = _Cnt(), _Cnt()
++        _id2name = {id(p): n for n, p in self.model.named_parameters()}
++        for _n, _p in self.model.named_parameters():
++            if _p.requires_grad:
++                _b = _bucket(_n); _tr_numel[_b] += _p.numel(); _tr_tensors[_b] += 1
++        logger.info("[AUDIT] trainable by bucket numel(M): %s", {k: round(v/1e6,3) for k,v in _tr_numel.items()})
++        logger.info("[AUDIT] trainable by bucket tensors: %s", dict(_tr_tensors))
++        logger.info("[AUDIT] optimizer params: %d tensors / %.2fM ; train_extras=%s",
++                    len(trainable_params), sum(p.numel() for p in trainable_params)/1e6, _train_extras)
++        _train_scope = str((getattr(self.model, "_lora_cfg", None) or {}).get("train_scope", "all")) if self._lora_enabled else "all"
++        # M3: pre-prepare identity check -- optimizer set exactly == requires_grad set (do NOT run post-accelerator.prepare)
++        _tp_ids = set(id(p) for p in trainable_params)
++        _rg_ids = set(id(p) for _n, p in self.model.named_parameters() if p.requires_grad)
++        assert _tp_ids == _rg_ids, f"[AUDIT] optimizer param-id set != requires_grad set (opt_only={len(_tp_ids - _rg_ids)} rg_only={len(_rg_ids - _tp_ids)})"
++        if self._lora_enabled and not _train_extras:
++            _bad = [_id2name.get(id(p), "?") for p in trainable_params if "lora_" not in _id2name.get(id(p), "")]
++            assert not _bad, f"[AUDIT] LoRA-only but optimizer has non-lora params: {_bad[:5]}"
++            for _b in ("action_base", "demb", "proprio", "frozen_base"):
++                assert _tr_tensors[_b] == 0, f"[AUDIT] LoRA-only but bucket {_b} has {_tr_tensors[_b]} trainable"
++            if _train_scope == "action":
++                assert _tr_tensors["action_lora"] > 0, "[AUDIT] scope=action but no action_lora trainable"
++                assert _tr_tensors["video_lora"] == 0, f"[AUDIT] scope=action but {_tr_tensors['video_lora']} video_lora trainable"
++                logger.info("[AUDIT] scope=action OK: only action_lora trainable (%d tensors)", _tr_tensors["action_lora"])
++            elif _train_scope == "video":
++                assert _tr_tensors["action_lora"] == 0, "[AUDIT] scope=video but action_lora trainable"
++                logger.info("[AUDIT] scope=video OK")
++            else:
++                logger.info("[AUDIT] LoRA-only OK (scope=all)")
++        # --- Opt3: asymmetric per-group LR (video vs action LoRA) ---
++        _action_lr_scale = float((self.cfg.get("lora", {}) or {}).get("action_lr_scale", 1.0)) if self._lora_enabled else 1.0
++        if self._lora_enabled and _train_scope == "all" and _action_lr_scale != 1.0:
++            assert 0.0 < _action_lr_scale <= 1.0, f"[AUDIT] action_lr_scale must be in (0,1], got {_action_lr_scale}"
++            _video_g, _action_g, _seen = [], [], set()
++            for _p in trainable_params:
++                _pid = id(_p)
++                assert _pid not in _seen, "[AUDIT] duplicate param id in trainable_params"
++                _seen.add(_pid)
++                _nm = _id2name.get(_pid, "")
++                _is_lora = "lora_" in _nm
++                _is_video = _is_lora and ("mixtures.video" in _nm or "video_expert" in _nm)
++                _is_action = _is_lora and ("mixtures.action" in _nm or "action_expert" in _nm)
++                if _is_video and not _is_action:
++                    _video_g.append(_p)
++                elif _is_action and not _is_video:
++                    _action_g.append(_p)
++                else:
++                    raise AssertionError(f"[AUDIT] action_lr_scale set but trainable param is not a clean video/action LoRA: {_nm!r}")
++            assert len(_video_g) > 0 and len(_action_g) > 0, f"[AUDIT] empty group: video={len(_video_g)} action={len(_action_g)}"
++            assert set(map(id, _video_g)).isdisjoint(set(map(id, _action_g))), "[AUDIT] video/action groups overlap"
++            assert (set(map(id, _video_g)) | set(map(id, _action_g))) == _tp_ids, "[AUDIT] group union != trainable id set"
++            _action_lr = self.learning_rate * _action_lr_scale
++            logger.info("[AUDIT] asymmetric LR: video group %d tensors lr=%.2e ; action group %d tensors lr=%.2e (scale=%.4f)",
++                        len(_video_g), self.learning_rate, len(_action_g), _action_lr, _action_lr_scale)
++            self.optimizer = bitsandbytes.optim.AdamW8bit(
++                [{"params": _video_g, "lr": self.learning_rate},
++                 {"params": _action_g, "lr": _action_lr}],
++                lr=self.learning_rate,
++                weight_decay=self.weight_decay,
++                betas=(0.9, 0.95),
++            )
++        else:
++            self.optimizer = bitsandbytes.optim.AdamW8bit(
++                trainable_params,
++                lr=self.learning_rate,
++                weight_decay=self.weight_decay,
++                betas=(0.9, 0.95),
++            )
+         
+         self.train_loader = self._build_loader(self.train_dataset, worker_init_fn=worker_init_fn)
+         total_train_steps = self._estimate_total_train_steps()
+         self.max_steps = total_train_steps
+-        warmup_steps = int(total_train_steps * 0.05)
++        warmup_steps = int(self.cfg.get("warmup_steps",
++                            int(total_train_steps * float(self.cfg.get("warmup_ratio", 0.05)))))
+         self.scheduler = self._build_scheduler(
+             scheduler_type=cfg.lr_scheduler_type,
+             total_train_steps=total_train_steps,
+@@ -134,6 +235,21 @@
+         self.model, self.optimizer, self.train_loader, self.scheduler = self.accelerator.prepare(
+             self.model, self.optimizer, self.train_loader, self.scheduler
+         )
++        if self._lora_resume_preloaded:
++            _post_prepare_fingerprint = lora_utils.lora_parameter_fingerprint(
++                self.accelerator.unwrap_model(self.model)
++            )
++            lora_utils.assert_lora_fingerprint_close(
++                self._lora_pre_prepare_fingerprint,
++                _post_prepare_fingerprint,
++                label="accelerator.prepare",
++            )
++            logger.info(
++                "[LoRA-AUDIT] warm-start identity preserved through accelerator.prepare: "
++                "A_norm=%.6f B_norm=%.6f",
++                _post_prepare_fingerprint["a_norm"],
++                _post_prepare_fingerprint["b_norm"],
++            )
+         self.optimizer.zero_grad(set_to_none=True)
+         self.wandb_run = None
+         self._init_wandb()
+@@ -239,10 +355,14 @@
+ 
+         remaining_steps = max(total_train_steps - warmup_steps, 1)
+         if scheduler_type == "cosine":
++            # Defaults to one hundredth of the peak, which is what a from-scratch run
++            # wants; a resumed run sets it explicitly so the floor stays where the
++            # original schedule put it.
++            eta_min = float(self.cfg.get("lr_eta_min", self.learning_rate * 0.01))
+             main_scheduler = CosineAnnealingLR(
+                 self.optimizer,
+                 T_max=remaining_steps,
+-                eta_min=self.learning_rate * 0.01,
++                eta_min=eta_min,
+             )
+         elif scheduler_type == "constant":
+             main_scheduler = ConstantLR(self.optimizer, factor=1.0, total_iters=remaining_steps)
+@@ -281,6 +401,12 @@
+         resume = self.resume
+         if not resume:
+             return
++        if getattr(self, "_lora_resume_preloaded", False):
++            logger.info(
++                "[LoRA-AUDIT] weight-only LoRA warm start was loaded before "
++                "optimizer/DeepSpeed initialization; skipping post-prepare reload."
++            )
++            return
+         resume_path = Path(str(resume))
+         if resume_path.is_dir():
+             logger.info("Resuming full training state from directory: %s", resume)
+@@ -288,6 +414,11 @@
+             return
+         if not resume_path.exists():
+             raise FileNotFoundError(f"Resume checkpoint not found: {resume}")
++        if str(resume_path).endswith(".lora.pt"):
++            from fastwam import lora_utils
++            lora_utils.load_lora_checkpoint(self.accelerator.unwrap_model(self.model), str(resume_path))
++            logger.info("Loaded LoRA adapter weights-only (fresh optimizer/scheduler/step) from %s", resume)
++            return
+         logger.info("Loading weight checkpoint only: %s", resume)
+         self.accelerator.unwrap_model(self.model).load_checkpoint(str(resume_path), optimizer=None)
+         logger.warning("Loaded .pt weights only; optimizer/scheduler/step were not restored under ZeRO2.")
+@@ -311,10 +442,6 @@
+         if proprio_encoder is not None:
+             proprio_encoder.train()
+             proprio_encoder.requires_grad_(True)
+-        align_head = getattr(model, "action_from_4d_head", None)
+-        if align_head is not None:
+-            align_head.train()
+-            align_head.requires_grad_(True)
+ 
+     @staticmethod
+     def _to_batched_eval_sample(sample):
+@@ -451,11 +578,6 @@
+             "seed": 42,
+             "tiled": False,
+         }
+-        # Scheme-C arm-3 open-loop eval: pass the kwarg ONLY when the align head exists,
+-        # so models without it (baselines, subclasses with old infer_joint signatures)
+-        # never see an unknown kwarg and stay byte-identical to the pre-align behavior.
+-        if getattr(model, "action_from_4d_head", None) is not None:
+-            infer_kwargs["return_align_action"] = True
+         if sample["context"] is not None:
+             infer_kwargs["prompt"] = None
+             infer_kwargs["context"] = sample["context"][0]
+@@ -469,7 +591,6 @@
+         
+         pred_video = pred["video"]
+         pred_action = pred.get("action", None)
+-        pred_align_action = pred.get("align_action", None)
+ 
+         # 3. inference metrics against GT video
+         pred_video_tensor = pil_frames_to_video_tensor(pred_video)
+@@ -489,8 +610,6 @@
+ 
+         action_l1 = None
+         action_l2 = None
+-        align_action_l1 = None
+-        align_action_l2 = None
+         if action is not None and pred_action is not None:
+             if sample["proprio"] is None:
+                 raise ValueError("Eval sample must contain `proprio` for action denormalization.")
+@@ -501,10 +620,7 @@
+             denorm_actions = {}
+             action_meta = processor.shape_meta["action"]
+             state_meta = processor.shape_meta["state"]
+-            _action_pairs = [("pred", pred_action), ("gt", action)]
+-            if pred_align_action is not None:
+-                _action_pairs.append(("align", pred_align_action))
+-            for action_name, raw_action in _action_pairs:
++            for action_name, raw_action in (("pred", pred_action), ("gt", action)):
+                 if not isinstance(raw_action, torch.Tensor):
+                     raise TypeError(f"{action_name} action must be a torch.Tensor, got {type(raw_action)}")
+                 if raw_action.ndim == 2:
+@@ -547,17 +663,6 @@
+             action_l1 = action_diff.abs().mean().item()
+             action_l2 = action_diff.pow(2).mean().item()
+ 
+-            if "align" in denorm_actions:
+-                align_action_denorm = denorm_actions["align"]
+-                if align_action_denorm.shape != gt_action_denorm.shape:
+-                    raise ValueError(
+-                        "Align action/GT action shape mismatch after denormalization: "
+-                        f"align={tuple(align_action_denorm.shape)} vs gt={tuple(gt_action_denorm.shape)}"
+-                    )
+-                _align_diff = align_action_denorm - gt_action_denorm
+-                align_action_l1 = _align_diff.abs().mean().item()
+-                align_action_l2 = _align_diff.pow(2).mean().item()
+-
+             # action_compare: per-dim pred-vs-GT plot (fixed axis), per-rank like the eval video
+             try:
+                 import matplotlib
+@@ -565,11 +670,6 @@
+                 import matplotlib.pyplot as _plt
+                 _pred = pred_action_denorm.squeeze(0).detach().cpu().float().numpy()
+                 _gt = gt_action_denorm.squeeze(0).detach().cpu().float().numpy()
+-                _align = (
+-                    denorm_actions["align"].squeeze(0).detach().cpu().float().numpy()
+-                    if "align" in denorm_actions
+-                    else None
+-                )
+                 _T, _D = _pred.shape
+                 _ALABELS = ["dx", "dy", "dz", "droll", "dpitch", "dyaw", "gripper"]
+                 _ncol = 4
+@@ -579,8 +679,6 @@
+                     _ax = _axs[_d // _ncol][_d % _ncol]
+                     _ax.plot(range(_T), _gt[:, _d], "g-", linewidth=2, label="GT")
+                     _ax.plot(range(_T), _pred[:, _d], "r--", linewidth=2, label="pred")
+-                    if _align is not None:
+-                        _ax.plot(range(_T), _align[:, _d], "b:", linewidth=2, label="align")
+                     _ttl = ("dim %d: %s" % (_d, _ALABELS[_d])) if _d < len(_ALABELS) else ("dim %d" % _d)
+                     _ax.set_title(_ttl, fontsize=9)
+                     _ax.set_ylim(-1.2, 1.2)
+@@ -589,20 +687,12 @@
+                         _ax.legend(fontsize=8)
+                 for _d in range(_D, _nrow * _ncol):
+                     _axs[_d // _ncol][_d % _ncol].axis("off")
+-                _suptitle = "action_compare step %d rank %d  l1=%.4f l2=%.4f" % (
+-                    self.global_step, self.accelerator.process_index, action_l1, action_l2,
+-                )
+-                if align_action_l1 is not None:
+-                    _suptitle += "  align_l1=%.4f align_l2=%.4f" % (align_action_l1, align_action_l2)
+-                _fig.suptitle(_suptitle)
++                _fig.suptitle("action_compare step %d rank %d  l1=%.4f l2=%.4f" % (self.global_step, self.accelerator.process_index, action_l1, action_l2))
+                 _fig.tight_layout()
+                 _tag = "step_%06d_rank_%03d" % (self.global_step, self.accelerator.process_index)
+                 _fig.savefig(os.path.join(_sdir, "action_compare.png"), dpi=100)
+                 _plt.close(_fig)
+-                _npz_kwargs = {"pred": _pred, "gt": _gt}
+-                if _align is not None:
+-                    _npz_kwargs["align_pred"] = _align
+-                np.savez(os.path.join(_sdir, "action.npz"), **_npz_kwargs)
++                np.savez(os.path.join(_sdir, "action.npz"), pred=_pred, gt=_gt)
+             except Exception as _e:
+                 logger.warning("action_compare plot failed: %s", _e)
+ 
+@@ -722,43 +812,25 @@
+         except Exception as _e:
+             logger.warning("per-view 5-view dump failed: %s", _e)
+ 
+-        # Column count must be identical on every rank: gate the align columns on head
+-        # presence (config-global), NOT on per-rank metric availability.
+-        _has_align_head = getattr(model, "action_from_4d_head", None) is not None
+-        _metric_values = [
+-            float(val_loss),
+-            float(psnr_rollout_vs_gt),
+-            float(ssim_rollout_vs_gt),
+-            float(psnr_rollout_vs_decode),
+-            float(ssim_rollout_vs_decode),
+-            float(psnr_decode_vs_gt),
+-            float(ssim_decode_vs_gt),
+-            float(action_l2) if action_l2 is not None else -1.0,
+-            float(action_l1) if action_l1 is not None else -1.0,
+-        ]
+-        if _has_align_head:
+-            _metric_values.extend([
+-                float(align_action_l2) if align_action_l2 is not None else -1.0,
+-                float(align_action_l1) if align_action_l1 is not None else -1.0,
+-            ])
+         local_metrics = torch.tensor(
+-            _metric_values,
++            [
++                float(val_loss),
++                float(psnr_rollout_vs_gt),
++                float(ssim_rollout_vs_gt),
++                float(psnr_rollout_vs_decode),
++                float(ssim_rollout_vs_decode),
++                float(psnr_decode_vs_gt),
++                float(ssim_decode_vs_gt),
++                float(action_l2) if action_l2 is not None else -1.0,
++                float(action_l1) if action_l1 is not None else -1.0,
++            ],
+             device=self.accelerator.device,
+             dtype=torch.float32,
+         ).unsqueeze(0)
+         gathered_metrics = self.accelerator.gather_for_metrics(local_metrics)
+         mean_metrics = gathered_metrics[:, :7].mean(dim=0)
+-
+-        def _valid_col_mean(col: int):
+-            # -1.0 is the "metric missing on this rank" sentinel; average valid ranks only.
+-            _vals = gathered_metrics[:, col]
+-            _mask = _vals >= 0.0
+-            return _vals[_mask].mean().item() if bool(_mask.any()) else None
+-
+-        action_l2_mean = _valid_col_mean(7)
+-        action_l1_mean = _valid_col_mean(8)
+-        align_action_l2_mean = _valid_col_mean(9) if _has_align_head else None
+-        align_action_l1_mean = _valid_col_mean(10) if _has_align_head else None
++        action_l2_mean = gathered_metrics[:, 7].mean().item() if action_l2 is not None else None
++        action_l1_mean = gathered_metrics[:, 8].mean().item() if action_l1 is not None else None
+ 
+         if was_dit_training:
+             self._set_dit_only_train_mode()
+@@ -777,10 +849,6 @@
+             result["action_l2"] = float(action_l2_mean)
+         if action_l1_mean is not None:
+             result["action_l1"] = float(action_l1_mean)
+-        if align_action_l2_mean is not None:
+-            result["align_action_l2"] = float(align_action_l2_mean)
+-        if align_action_l1_mean is not None:
+-            result["align_action_l1"] = float(align_action_l1_mean)
+         return result
+ 
+     def _save_weights_checkpoint(self, step_tag: str):
+@@ -812,23 +880,35 @@
+             ckpt_path = self._save_weights_checkpoint(step_tag=step_tag)
+         self.accelerator.wait_for_everyone()
+ 
+-        state_path = os.path.join(self.state_dir, step_tag)
+-        ensure_dir(state_path)
+-        self.accelerator.save_state(output_dir=state_path)
+-        if self.accelerator.is_main_process:
+-            self._save_trainer_state(state_path)
+-            # Disk guard: with DS CPU-offload a full state dir holds fp32 master weights +
+-            # Adam moments (~10x the bf16 weights ckpt). Keep only the newest N state dirs
+-            # (delete AFTER the new save completes, so a resumable state always exists).
+-            keep_last = int(self.cfg.get("state_keep_last", 1))
+-            if keep_last > 0:
+-                state_dirs = sorted(
+-                    d for d in os.listdir(self.state_dir)
+-                    if d.startswith("step_") and os.path.isdir(os.path.join(self.state_dir, d))
+-                )
+-                for stale in state_dirs[:-keep_last]:
+-                    shutil.rmtree(os.path.join(self.state_dir, stale), ignore_errors=True)
+-        self.accelerator.wait_for_everyone()
++        state_path = None
++        if bool(self.cfg.get("save_training_state", True)):
++            state_path = os.path.join(self.state_dir, step_tag)
++            ensure_dir(state_path)
++            self.accelerator.save_state(output_dir=state_path)
++            if self.accelerator.is_main_process:
++                self._save_trainer_state(state_path)
++                keep_last = int(self.cfg.get("state_keep_last", 2))
++                if keep_last > 0:
++                    import shutil
++
++                    state_directories = sorted(
++                        directory
++                        for directory in os.listdir(self.state_dir)
++                        if directory.startswith("step_")
++                        and os.path.isdir(os.path.join(self.state_dir, directory))
++                    )
++                    for stale_directory in state_directories[:-keep_last]:
++                        shutil.rmtree(
++                            os.path.join(self.state_dir, stale_directory),
++                            ignore_errors=True,
++                        )
++            self.accelerator.wait_for_everyone()
++        elif self.accelerator.is_main_process:
++            logger.info(
++                "[ckpt] save_training_state=False; skipped optimizer/DeepSpeed "
++                "state for %s",
++                step_tag,
++            )
+ 
+         return {"weights_path": ckpt_path, "state_path": state_path}
+ 
+@@ -921,10 +1001,8 @@
+                     global_loss_metrics = {}
+                     for key, value in loss_dict.items():
+                         metric_tensor = torch.tensor(float(value), device=loss.device, dtype=torch.float32).reshape(1)
+-                        # nanmean: NaN marks "no data on this rank" (e.g. empty sigma bucket);
+-                        # identical to mean() when all ranks report finite values.
+                         global_loss_metrics[key] = float(
+-                            torch.nanmean(self.accelerator.gather(metric_tensor)).item()
++                            self.accelerator.gather(metric_tensor).mean().item()
+                         )
+                     grad_norm_tensor = torch.tensor(grad_norm, device=loss.device, dtype=torch.float32)
+                     global_grad_norm = float(self.accelerator.gather(grad_norm_tensor).mean().item())
+@@ -950,8 +1028,10 @@
+                                 )
+                             ])
+                             description += detail_str + " "
+-                        description += "lr=%.2e speed=%.2f step/s, %.2f samples/s eta=%s" % (
++                        description += "lr=%.2e grad_norm=%.3f%s speed=%.2f step/s, %.2f samples/s eta=%s" % (
+                             current_lr,
++                            global_grad_norm,
++                            (" [CLIP]" if global_grad_norm > self.max_grad_norm else ""),
+                             steps_per_sec,
+                             steps_per_sec * self.batch_size * self.accelerator.num_processes,
+                             eta_str,
+@@ -1000,10 +1080,6 @@
+                                 description += " action_l2=%.4f" % metrics["action_l2"]
+                             if "action_l1" in metrics:
+                                 description += " action_l1=%.4f" % metrics["action_l1"]
+-                            if "align_action_l2" in metrics:
+-                                description += " align_action_l2=%.4f" % metrics["align_action_l2"]
+-                            if "align_action_l1" in metrics:
+-                                description += " align_action_l1=%.4f" % metrics["align_action_l1"]
+                             logger.info(description)
+                             eval_payload = {
+                                 "eval/val_loss": float(metrics["val_loss"]),
+@@ -1014,10 +1090,6 @@
+                                 eval_payload["eval/action_l2"] = float(metrics["action_l2"])
+                             if "action_l1" in metrics:
+                                 eval_payload["eval/action_l1"] = float(metrics["action_l1"])
+-                            if "align_action_l2" in metrics:
+-                                eval_payload["eval/align_action_l2"] = float(metrics["align_action_l2"])
+-                            if "align_action_l1" in metrics:
+-                                eval_payload["eval/align_action_l1"] = float(metrics["align_action_l1"])
+                             self._wandb_log(eval_payload)
+ 
+                     if self.save_every > 0 and self.global_step % self.save_every == 0:

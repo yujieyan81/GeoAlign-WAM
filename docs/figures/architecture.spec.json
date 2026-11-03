@@ -1,0 +1,244 @@
+{
+  "title": "GeoAlign-WAM implemented architecture, v1",
+  "canvas": {
+    "width": 1320,
+    "height": 610
+  },
+  "style": {
+    "font_family": "Arial, sans-serif",
+    "font_size": 17,
+    "bg_color": "#FFFFFF"
+  },
+  "nodes": [
+    {
+      "id": "rgbd",
+      "label": "RGB + depth\nAgentview / wrist",
+      "x": 110,
+      "y": 215,
+      "width": 180,
+      "height": 85,
+      "shape": "rounded",
+      "fill": "#EFF4FC",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "geom",
+      "label": "Calibrated geometry\nRobot-base XYZ",
+      "x": 345,
+      "y": 215,
+      "width": 210,
+      "height": 85,
+      "shape": "rounded",
+      "fill": "#EEF7F3",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "vae",
+      "label": "Wan VAE\nRGB | pointmap latents",
+      "x": 585,
+      "y": 215,
+      "width": 210,
+      "height": 85,
+      "shape": "rounded",
+      "fill": "#F1F3FA",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "text",
+      "label": "Instruction",
+      "x": 345,
+      "y": 80,
+      "width": 210,
+      "height": 60,
+      "shape": "rounded",
+      "fill": "#FFFFFF",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "t5",
+      "label": "T5 text encoder\n(or cached features)",
+      "x": 585,
+      "y": 80,
+      "width": 210,
+      "height": 70,
+      "shape": "rounded",
+      "fill": "#F5F1FA",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "state",
+      "label": "Proprioception",
+      "x": 585,
+      "y": 350,
+      "width": 210,
+      "height": 65,
+      "shape": "rounded",
+      "fill": "#FFFFFF",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "mot",
+      "label": "World-action MoT\nVideo expert: RGB/XYZ dynamics\nAction expert: action flow",
+      "x": 880,
+      "y": 215,
+      "width": 285,
+      "height": 120,
+      "shape": "rounded",
+      "fill": "#EDF2FB",
+      "stroke": "#92A7C7",
+      "font_size": 16
+    },
+    {
+      "id": "future",
+      "label": "Future RGB + pointmaps",
+      "x": 1190,
+      "y": 180,
+      "width": 220,
+      "height": 65,
+      "shape": "rounded",
+      "fill": "#EEF7F3",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "actions",
+      "label": "Action chunk",
+      "x": 1190,
+      "y": 300,
+      "width": 220,
+      "height": 65,
+      "shape": "rounded",
+      "fill": "#FAF0E7",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "clean",
+      "label": "Predicted clean\nfuture 4D latent",
+      "x": 880,
+      "y": 425,
+      "width": 235,
+      "height": 75,
+      "shape": "rounded",
+      "fill": "#EEF7F3",
+      "stroke": "#A6ADB7",
+      "font_size": 17
+    },
+    {
+      "id": "align",
+      "label": "Geometry-to-action head\nCurrent + future latents\nText / noisy action / time",
+      "x": 585,
+      "y": 500,
+      "width": 250,
+      "height": 95,
+      "shape": "rounded",
+      "fill": "#F8EEE3",
+      "stroke": "#C3A17D",
+      "font_size": 16
+    },
+    {
+      "id": "loss",
+      "label": "Alignment flow loss\nSame action-velocity target",
+      "x": 280,
+      "y": 500,
+      "width": 260,
+      "height": 80,
+      "shape": "rounded",
+      "fill": "#F9F2ED",
+      "stroke": "#C3A17D",
+      "font_size": 16
+    }
+  ],
+  "edges": [
+    {
+      "from": "rgbd",
+      "to": "geom"
+    },
+    {
+      "from": "geom",
+      "to": "vae"
+    },
+    {
+      "from": "text",
+      "to": "t5"
+    },
+    {
+      "from": "t5",
+      "to": "mot"
+    },
+    {
+      "from": "state",
+      "to": "mot"
+    },
+    {
+      "from": "vae",
+      "to": "mot"
+    },
+    {
+      "from": "mot",
+      "to": "future"
+    },
+    {
+      "from": "mot",
+      "to": "actions"
+    },
+    {
+      "from": "mot",
+      "to": "clean",
+      "style": "dashed",
+      "color": "#B58F69"
+    },
+    {
+      "from": "clean",
+      "to": "align",
+      "style": "dashed",
+      "color": "#B58F69"
+    },
+    {
+      "from": "align",
+      "to": "loss",
+      "style": "dashed",
+      "color": "#B58F69"
+    }
+  ],
+  "labels": [
+    {
+      "text": "INFERENCE INPUTS",
+      "x": 20,
+      "y": 30,
+      "anchor": "start",
+      "font_size": 14,
+      "color": "#697484"
+    },
+    {
+      "text": "JOINT WORLD\u2013ACTION MODEL",
+      "x": 735,
+      "y": 30,
+      "anchor": "start",
+      "font_size": 14,
+      "color": "#697484"
+    },
+    {
+      "text": "OUTPUTS",
+      "x": 1080,
+      "y": 30,
+      "anchor": "start",
+      "font_size": 14,
+      "color": "#697484"
+    },
+    {
+      "text": "TRAINING AUXILIARY \u00b7 S1: detach future latent \u00b7 S2: allow world-model gradients",
+      "x": 660,
+      "y": 590,
+      "anchor": "middle",
+      "font_size": 16,
+      "color": "#8C6C4F"
+    }
+  ]
+}

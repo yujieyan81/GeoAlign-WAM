@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 610" width="1320" height="610" font-family="Arial, sans-serif">
+  <rect width="1320" height="610" fill="#FFFFFF"/>
+  <defs>
+    <marker id="arrow-default" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#555555"/>
+    </marker>
+    <marker id="arrow-c0" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-c1" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#10B981"/>
+    </marker>
+    <marker id="arrow-c2" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#7C3AED"/>
+    </marker>
+    <marker id="arrow-c3" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#EA580C"/>
+    </marker>
+    <marker id="arrow-c4" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#C62828"/>
+    </marker>
+    <marker id="arrow-c5" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#0D47A1"/>
+    </marker>
+    <marker id="arrow-c6" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#1B5E20"/>
+    </marker>
+    <marker id="arrow-c7" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#4A148C"/>
+    </marker>
+    <marker id="arrow-c8" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#BF360C"/>
+    </marker>
+    <marker id="arrow-c9" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0 0, 8 4, 0 8" fill="#37474F"/>
+    </marker>
+  </defs>
+  <path d="M 200.0,215.0 L 240.0,215.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 450.0,215.0 L 480.0,215.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 450.0,80.0 L 480.0,80.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 661.5,115.0 L 748.9,155.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 656.0,317.5 L 748.9,275.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 690.0,215.0 L 737.5,215.0" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 1022.5,198.9 L 1080.0,192.4" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 1022.5,254.1 L 1080.0,269.8" stroke="#555555" stroke-width="2" fill="none" marker-end="url(#arrow-default)"/>
+  <path d="M 880.0,275.0 L 880.0,387.5" stroke="#B58F69" stroke-width="2" fill="none" marker-end="url(#arrow-default)" stroke-dasharray="8,4"/>
+  <path d="M 762.5,454.9 L 710.0,468.2" stroke="#B58F69" stroke-width="2" fill="none" marker-end="url(#arrow-default)" stroke-dasharray="8,4"/>
+  <path d="M 460.0,500.0 L 410.0,500.0" stroke="#B58F69" stroke-width="2" fill="none" marker-end="url(#arrow-default)" stroke-dasharray="8,4"/>
+  <rect x="20.0" y="172.5" width="180.0" height="85.0" fill="#EFF4FC" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="110.0" y="211.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">RGB + depth</text>
+  <text x="110.0" y="230.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Agentview / wrist</text>
+  <rect x="240.0" y="172.5" width="210.0" height="85.0" fill="#EEF7F3" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="345.0" y="211.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Calibrated geometry</text>
+  <text x="345.0" y="230.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Robot-base XYZ</text>
+  <rect x="480.0" y="172.5" width="210.0" height="85.0" fill="#F1F3FA" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="585.0" y="211.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Wan VAE</text>
+  <text x="585.0" y="230.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">RGB | pointmap latents</text>
+  <rect x="240.0" y="50.0" width="210.0" height="60.0" fill="#FFFFFF" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="345.0" y="86.0" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Instruction</text>
+  <rect x="480.0" y="45.0" width="210.0" height="70.0" fill="#F5F1FA" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="585.0" y="76.5" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">T5 text encoder</text>
+  <text x="585.0" y="95.5" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">(or cached features)</text>
+  <rect x="480.0" y="317.5" width="210.0" height="65.0" fill="#FFFFFF" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="585.0" y="355.9" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Proprioception</text>
+  <rect x="737.5" y="155.0" width="285.0" height="120.0" fill="#EDF2FB" stroke="#92A7C7" stroke-width="2" rx="8"/>
+  <text x="880.0" y="202.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">World-action MoT</text>
+  <text x="880.0" y="220.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Video expert: RGB/XYZ dynamics</text>
+  <text x="880.0" y="238.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Action expert: action flow</text>
+  <rect x="1080.0" y="147.5" width="220.0" height="65.0" fill="#EEF7F3" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="1190.0" y="185.9" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Future RGB + pointmaps</text>
+  <rect x="1080.0" y="267.5" width="220.0" height="65.0" fill="#FAF0E7" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="1190.0" y="305.9" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Action chunk</text>
+  <rect x="762.5" y="387.5" width="235.0" height="75.0" fill="#EEF7F3" stroke="#A6ADB7" stroke-width="2" rx="8"/>
+  <text x="880.0" y="421.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">Predicted clean</text>
+  <text x="880.0" y="440.4" font-size="17" fill="#333333" text-anchor="middle" font-weight="bold">future 4D latent</text>
+  <rect x="460.0" y="452.5" width="250.0" height="95.0" fill="#F8EEE3" stroke="#C3A17D" stroke-width="2" rx="8"/>
+  <text x="585.0" y="487.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Geometry-to-action head</text>
+  <text x="585.0" y="505.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Current + future latents</text>
+  <text x="585.0" y="523.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Text / noisy action / time</text>
+  <rect x="150.0" y="460.0" width="260.0" height="80.0" fill="#F9F2ED" stroke="#C3A17D" stroke-width="2" rx="8"/>
+  <text x="280.0" y="496.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Alignment flow loss</text>
+  <text x="280.0" y="514.6" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">Same action-velocity target</text>
+  <text x="20.0" y="30.0" font-size="14" fill="#697484" text-anchor="start">INFERENCE INPUTS</text>
+  <text x="735.0" y="30.0" font-size="14" fill="#697484" text-anchor="start">JOINT WORLD–ACTION MODEL</text>
+  <text x="1080.0" y="30.0" font-size="14" fill="#697484" text-anchor="start">OUTPUTS</text>
+  <text x="660.0" y="590.0" font-size="16" fill="#8C6C4F" text-anchor="middle">TRAINING AUXILIARY · S1: detach future latent · S2: allow world-model gradients</text>
+</svg>

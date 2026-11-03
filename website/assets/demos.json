@@ -1,0 +1,50 @@
+[
+  {
+    "task_id": 4,
+    "trial": 1,
+    "success": true,
+    "n_policy_steps": 144,
+    "replan_steps": 10,
+    "action_horizon": 32,
+    "control_freq_hz": 20,
+    "prompt": "A video recorded from a robot's point of view executing the following instruction: pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+    "id": "libero",
+    "benchmark": "LIBERO",
+    "checkpoint": "step_009500.lora.pt",
+    "config": "libero_4d_ws2c_lora_align_s2_1e-4",
+    "source_export_date": "2026-10-12",
+    "media": "selected archived simulation episode"
+  },
+  {
+    "task_id": 742,
+    "trial": 0,
+    "success": true,
+    "n_policy_steps": 131,
+    "replan_steps": 10,
+    "action_horizon": 32,
+    "control_freq_hz": 20,
+    "prompt": "A video recorded from a robot's point of view executing the following instruction: pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate view 0 0 148 0 0 initstate 0",
+    "id": "viewpoint",
+    "benchmark": "LIBERO-plus",
+    "checkpoint": "step_009500.lora.pt",
+    "config": "libero_4d_ws2c_lora_align_s2_1e-4",
+    "source_export_date": "2026-10-12",
+    "media": "selected archived simulation episode"
+  },
+  {
+    "task_id": 2,
+    "trial": 1,
+    "success": true,
+    "n_policy_steps": 130,
+    "replan_steps": 10,
+    "action_horizon": 32,
+    "control_freq_hz": 20,
+    "prompt": "A video recorded from a robot's point of view executing the following instruction: pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+    "id": "occlusion",
+    "benchmark": "LIBERO-Occ",
+    "checkpoint": "step_009500.lora.pt",
+    "config": "libero_4d_ws2c_lora_align_s2_1e-4",
+    "source_export_date": "2026-10-12",
+    "media": "selected archived simulation episode"
+  }
+]

@@ -1,0 +1,29 @@
+# @package _global_
+# Multi-view 4D (X+eih): 5 orbit agentviews + eih, grid 1344x448. Model unchanged (fastwam_4d);
+# only data/loader differ. Clone of libero_4d_spatial_workspace_uncond_1e-4 pointing at the 5view data.
+
+defaults:
+  - override /data: libero_4d_spatial_ws_5view
+  - override /model: fastwam_4d
+  - _self_
+
+# dataloading — multi-view canvas is ~3x tokens vs single-view 224x896; start at batch 1 + grad-ckpt.
+batch_size: 1
+num_workers: 8
+
+model:
+  mot_checkpoint_mixed_attn: true
+
+# scheduler
+lr_scheduler_type: "cosine"
+learning_rate: 1e-4
+num_epochs: 10
+max_steps: null
+log_every: 10
+save_every: 2000
+eval_every: 200
+
+# training
+gradient_accumulation_steps: 1
+weight_decay: 1e-2
+resume: null

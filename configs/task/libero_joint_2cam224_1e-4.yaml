@@ -2,7 +2,7 @@
 
 defaults:
   - override /data: libero_2cam
-  - override /model: fastwam_joint
+  - override /model: geoalign_wam_joint
   - _self_
 
 # dataloading

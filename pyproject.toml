@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geoalign-wam"
-version = "0.1.0"
+version = "0.2.0"
 description = "Geometry-aligned world-action modeling for robotic manipulation"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -27,12 +27,15 @@ train = ["deepspeed==0.18.5; sys_platform == 'linux'", "bitsandbytes>=0.45; sys_
 dev = ["build>=1.2", "pytest>=8"]
 
 [project.urls]
-Homepage = "https://yujieyan81.github.io/GeoAlign-WAM/"
+Homepage = "https://geoalign-wam.yujieyan81.chatgpt.site"
 Repository = "https://github.com/yujieyan81/GeoAlign-WAM"
+
+[tool.setuptools]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 
 [tool.setuptools.package-dir]
 "" = "src"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["fastwam*"]
+include = ["geoalign_wam*"]

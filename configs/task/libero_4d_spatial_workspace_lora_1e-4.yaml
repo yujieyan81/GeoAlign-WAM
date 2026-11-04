@@ -1,10 +1,10 @@
 # @package _global_
-# 4D single-view (2-cam workspace) LoRA fine-tune. Model build = fastwam_4d (UNCHANGED);
+# 4D single-view (2-cam workspace) LoRA fine-tune. Model build = geoalign_wam_4d (UNCHANGED);
 # trainer injects LoRA on video-expert attention (rank64/alpha32). Action expert + demb +
 # proprio stay FULL-trainable. Distinct from full-FT libero_4d_spatial_workspace_uncond_1e-4.
 defaults:
   - override /data: libero_4d_spatial_workspace
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 batch_size: 16

@@ -1,0 +1,83 @@
+_target_: geoalign_wam.runtime.create_geoalign_wam
+model_id: Wan-AI/Wan2.2-TI2V-5B
+tokenizer_model_id: Wan-AI/Wan2.1-T2V-1.3B
+tokenizer_max_len: 128
+load_text_encoder: false
+proprio_dim: ${data.train.processor.proprio_output_dim}
+redirect_common_files: true
+mot_checkpoint_mixed_attn: true
+action_dit_pretrained_path: checkpoints/ActionDiT_linear_interp_Wan22_alphascale_1024hdim.pt
+skip_dit_load_from_pretrain: false
+# A (2026-06-08): PM-half latent 2nd-norm (scalar z-score). MEASURE on FULL libero_spatial
+# data then fill (smoke 3-demo preview: mean=-0.077 std=1.0145 ~N(0,1)). null = renorm OFF.
+pm_latent_norm_enabled: false   # fail-fast: enabled=true requires mean+std set (no silent fallback)
+pm_latent_mean: null
+pm_latent_std: null
+
+video_dit_config:
+  dual_stream: true  # 4D dual-stream (B: demb + same-RoPE)
+  has_image_input: false
+  patch_size: [1, 2, 2]
+  in_dim: 48
+  hidden_dim: 3072
+  ffn_dim: 14336
+  freq_dim: 256
+  text_dim: 4096
+  out_dim: 48
+  num_heads: 24
+  attn_head_dim: 128
+  num_layers: 30
+  eps: 1.0e-06
+  seperated_timestep: true
+  require_clip_embedding: false
+  require_vae_embedding: false
+  fuse_vae_embedding_in_latents: true
+  use_gradient_checkpointing: ${model.mot_checkpoint_mixed_attn}
+  video_attention_mask_mode: "first_frame_causal" # default
+  action_conditioned: false
+  action_dim: ${data.train.processor.action_output_dim}
+  action_group_causal_mask_mode: "group_diagonal"
+
+action_dit_config:
+  action_dim: ${data.train.processor.action_output_dim}
+  hidden_dim: 1024
+  ffn_dim: 4096
+  num_heads: 24
+  attn_head_dim: 128
+  num_layers: 30
+  text_dim: 4096
+  freq_dim: 256
+  eps: 1.0e-06
+  use_gradient_checkpointing: ${model.mot_checkpoint_mixed_attn}
+
+video_scheduler:
+  train_shift: 5.0
+  infer_shift: 5.0
+  num_train_timesteps: 1000
+
+action_scheduler:
+  train_shift: 5.0
+  infer_shift: 5.0
+  num_train_timesteps: 1000
+
+loss:
+  lambda_action: 1.0
+  # Scheme-C alignment (predicted clean 4D latent -> action-flow velocity).
+  # 0.0 = OFF (head not even registered; baseline state_dict byte-identical).
+  lambda_align: 0.0
+  # true = Stage-1 diagnostic (head-only, no grad into video branch); false = Stage-2 e2e.
+  align_detach_4d: true
+
+# ActionFrom4DHead config (only consumed when loss.lambda_align > 0; fail-fast otherwise).
+align_head_config:
+  action_dim: ${data.train.processor.action_output_dim}
+  latent_dim: 48          # VAE latent channels (= video_dit_config.in_dim)
+  d_model: 1024
+  num_heads: 16
+  num_decoder_layers: 4
+  num_context_layers: 2
+  num_latents: 128        # perceiver-pooled 4D context tokens
+  freq_dim: 256
+  text_dim: 4096
+  max_action_horizon: 64
+  max_latent_frames: 32

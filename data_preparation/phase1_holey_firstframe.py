@@ -1,4 +1,4 @@
-"""phase1 (FastWAM-native): render the HOLEY FIRST FRAME for first-frame conditioning.
+"""phase1 (GeoAlignWAM-native): render the HOLEY FIRST FRAME for first-frame conditioning.
 
 Design (locked): in_dim=48, Wan2.2-native first-frame fusion, NO mask, NO cond channel.
 The model's condition = the first frame REPLACED by the holey observation:

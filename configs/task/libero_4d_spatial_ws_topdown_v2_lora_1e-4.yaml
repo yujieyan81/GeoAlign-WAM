@@ -11,7 +11,7 @@
 
 defaults:
   - override /data: libero_4d_spatial_ws_topdown_v2
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 batch_size: 4
@@ -39,7 +39,7 @@ resume: null
 
 wandb:
   enabled: false
-  project: fastwam-4d-libero
+  project: geoalign-wam
   name: fw4d-topdown-lora-spatial
   mode: online
 

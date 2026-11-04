@@ -6,7 +6,7 @@ The two-camera recipe consumes an instruction, proprioception, and agentview/wri
 
 ## Joint world-action model
 
-`src/fastwam/models/wan22/fastwam.py`, `mot.py` and `wan_video_dit.py` implement the coupled video and action experts. Modality embeddings distinguish RGB and geometry while preserving the shared spatial arrangement. The standard policy can predict actions through its action expert. Joint inference additionally returns imagined future RGB/pointmap frames.
+`src/geoalign_wam/models/wan22/geoalign_wam.py`, `mot.py` and `wan_video_dit.py` implement the coupled video and action experts. Modality embeddings distinguish RGB and geometry while preserving the shared spatial arrangement. The standard policy can predict actions through its action expert. Joint inference additionally returns imagined future RGB/pointmap frames.
 
 ## Geometry-to-action alignment
 

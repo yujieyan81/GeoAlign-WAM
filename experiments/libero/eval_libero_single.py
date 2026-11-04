@@ -35,10 +35,10 @@ from experiments.libero.libero_utils import (
     save_prediction_video,
     save_rollout_video,
 )
-from fastwam.datasets.lerobot.processors.fastwam_processor import FastWAMProcessor
-from fastwam.datasets.lerobot.utils.normalizer import load_dataset_stats_from_json
-from fastwam.utils.pytorch_utils import set_global_seed
-from fastwam.datasets.lerobot.robot_video_dataset import DEFAULT_PROMPT
+from geoalign_wam.datasets.lerobot.processors.geoalign_wam_processor import GeoAlignWAMProcessor
+from geoalign_wam.datasets.lerobot.utils.normalizer import load_dataset_stats_from_json
+from geoalign_wam.utils.pytorch_utils import set_global_seed
+from geoalign_wam.datasets.lerobot.robot_video_dataset import DEFAULT_PROMPT
 from libero.libero import benchmark
 from action_ensembler import ActionEnsembler
 
@@ -435,7 +435,7 @@ _DEFAULT_ACTION_DIT_PRETRAINED_PATH = "checkpoints/ActionDiT_linear_interp_Wan22
 def _force_base_load_for_lora_ckpt(cfg: DictConfig) -> None:
     """A `.lora.pt` checkpoint stores ONLY trainable tensors (LoRA adapter + demb +
     action_expert + proprio), NOT the frozen pretrained video/action DiT backbones
-    (see fastwam.lora_utils.save_lora_checkpoint). The eval-config default
+    (see geoalign_wam.lora_utils.save_lora_checkpoint). The eval-config default
     `model.skip_dit_load_from_pretrain=true` assumes a FULL checkpoint will override the
     random DiT init -- which is FALSE for a `.lora.pt`: it would leave a RANDOM video
     backbone and only patch the LoRA adapter on top, silently breaking closed-loop eval
@@ -464,7 +464,7 @@ def _force_base_load_for_lora_ckpt(cfg: DictConfig) -> None:
 
 def _load_model_checkpoint(model: torch.nn.Module, ckpt: str) -> None:
     if str(ckpt).endswith(".lora.pt"):
-        from fastwam import lora_utils
+        from geoalign_wam import lora_utils
         lora_utils.load_lora_checkpoint(model, str(ckpt))
         logging.info("Loaded LoRA checkpoint (inject + adapter/extras): %s", ckpt)
     else:
@@ -519,7 +519,7 @@ def _center_crop_resize(image: np.ndarray, width: int, height: int) -> np.ndarra
 
 def _normalize_proprio(
     proprio: np.ndarray,
-    processor: FastWAMProcessor,
+    processor: GeoAlignWAMProcessor,
 ) -> torch.Tensor:
     state_meta = processor.shape_meta["state"]
     if len(state_meta) != 1:
@@ -537,7 +537,7 @@ def _normalize_proprio(
 def _obs_to_model_input(
     obs: dict,
     cfg: DictConfig,
-    processor: FastWAMProcessor,
+    processor: GeoAlignWAMProcessor,
     width: int,
     height: int,
     device: str,
@@ -654,7 +654,7 @@ def _extract_sim_state(obs: dict) -> np.ndarray:
     return state
 
 
-def _denormalize_action(action: torch.Tensor, processor: FastWAMProcessor) -> np.ndarray:
+def _denormalize_action(action: torch.Tensor, processor: GeoAlignWAMProcessor) -> np.ndarray:
     if action.ndim == 2:
         action = action.unsqueeze(0)
     if action.ndim != 3:
@@ -758,7 +758,7 @@ def _predict_action_chunk(
     obs: dict,
     task_description: str,
     model: torch.nn.Module,
-    processor: FastWAMProcessor,
+    processor: GeoAlignWAMProcessor,
     cfg: DictConfig,
     *,
     action_horizon: int,
@@ -852,7 +852,7 @@ def run_single_episode(
     initial_state,
     task_description: str,
     model: torch.nn.Module,
-    processor: FastWAMProcessor,
+    processor: GeoAlignWAMProcessor,
     cfg: DictConfig,
     episode_idx: int,
     *,
@@ -1002,7 +1002,7 @@ def run_single_task(
     task,
     initial_states,
     model: torch.nn.Module,
-    processor: FastWAMProcessor,
+    processor: GeoAlignWAMProcessor,
     cfg: DictConfig,
     video_dir: Path,
     predicted_video_dir: Path,
@@ -1122,7 +1122,7 @@ def eval_single_process(cfg: DictConfig):
 
     dataset_stats_path = _resolve_dataset_stats_path(cfg)
     dataset_stats = load_dataset_stats_from_json(str(dataset_stats_path))
-    processor: FastWAMProcessor = instantiate(cfg.data.train.processor).eval()
+    processor: GeoAlignWAMProcessor = instantiate(cfg.data.train.processor).eval()
     processor.set_normalizer_from_stats(dataset_stats)
     logging.info("Using dataset stats: %s", dataset_stats_path)
 

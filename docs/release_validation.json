@@ -1,7 +1,7 @@
 {
   "status": "pass",
-  "python_files": 67,
-  "files_checked": 175,
+  "python_files": 70,
+  "files_checked": 219,
   "recipes": {
     "s1": {
       "detach": true,
@@ -30,16 +30,31 @@
   ],
   "errors": [],
   "full_model_gpu_test": false,
-  "date": "2026-11-03",
-  "editable_install": "pass (Python 3.11)",
-  "alignment_head_cpu_tests": {
-    "passed": 3,
-    "checks": [
-      "zero-initialized finite output and shape",
-      "future-latent gradient and padded-text invariance",
-      "invalid horizon and odd-width rejection"
-    ]
+  "date": "2026-11-04",
+  "version": "0.2.0",
+  "namespace_check": {
+    "status": "pass",
+    "tasks_composed": 35,
+    "local_import_modules": 18,
+    "local_hydra_targets": [
+      "geoalign_wam.datasets.lerobot.processors.geoalign_wam_processor.GeoAlignWAMProcessor",
+      "geoalign_wam.datasets.lerobot.robot_video_dataset.RobotVideoDataset",
+      "geoalign_wam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign",
+      "geoalign_wam.datasets.lerobot.transforms.image.ToTensor",
+      "geoalign_wam.runtime.create_geoalign_wam",
+      "geoalign_wam.runtime.create_geoalign_wam_idm",
+      "geoalign_wam.runtime.create_geoalign_wam_joint"
+    ],
+    "full_model_instantiation": false
   },
+  "alignment_head_cpu_tests": {
+    "passed": 3
+  },
+  "checkpoint_migration_cpu_tests": {
+    "passed": 2,
+    "fixture": "tiny modules, real loader; new/legacy adapter tags and full-state round trip"
+  },
+  "wheel_build": "pass",
   "gpu_training": "not_run",
   "closed_loop_reproduction": "not_run"
 }

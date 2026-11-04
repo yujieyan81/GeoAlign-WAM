@@ -10,14 +10,14 @@ Prepare the inherited ActionDiT initialization:
 
 ```bash
 mkdir -p checkpoints
-python scripts/preprocess_action_dit_backbone.py --model-config configs/model/fastwam_4d.yaml --output checkpoints/ActionDiT_linear_interp_Wan22_alphascale_1024hdim.pt --device cuda --dtype bfloat16
+python scripts/preprocess_action_dit_backbone.py --model-config configs/model/geoalign_wam_4d.yaml --output checkpoints/ActionDiT_linear_interp_Wan22_alphascale_1024hdim.pt --device cuda --dtype bfloat16
 ```
 
 This initialization is not a trained GeoAlign-WAM checkpoint. For training, either place it at that relative path or override `model.action_dit_pretrained_path=/your/file.pt`.
 
 ## Simulator
 
-Install LIBERO from its official repository, plus its matching robosuite/MuJoCo versions and assets. Follow LIBERO's configuration setup. The original FastWAM recipe uses MuJoCo 3.3.2. Install FFmpeg for video decoding. Simulator forks such as LIBERO-plus and LIBERO-Occ require their own task definitions and assets; they are not vendored here.
+Install LIBERO from its official repository, plus its matching robosuite/MuJoCo versions and assets. Follow LIBERO's configuration setup. The archived simulator recipe uses MuJoCo 3.3.2. Install FFmpeg for video decoding. Simulator forks such as LIBERO-plus and LIBERO-Occ require their own task definitions and assets; they are not vendored here.
 
 ```bash
 mkdir -p third_party
@@ -29,7 +29,7 @@ Follow upstream installation instructions for additional requirements. For extra
 
 ## Data and text embeddings
 
-Prepare 4D data according to DATA.md, then set `GEOALIGN_DATA_ROOT` so `libero_spatial_4d_lerobot_workspace` is beneath it. The original 2D FastWAM dataset alone does not supply pointmap streams. Precompute text embeddings before training with `python scripts/precompute_text_embeds.py task=geoalign_ws2c_s2`. Override the text cache path in Hydra if needed.
+Prepare 4D data according to DATA.md, then set `GEOALIGN_DATA_ROOT` so `libero_spatial_4d_lerobot_workspace` is beneath it. An RGB-only 2D dataset alone does not supply pointmap streams. Precompute text embeddings before training with `python scripts/precompute_text_embeds.py task=geoalign_ws2c_s2`. Override the text cache path in Hydra if needed.
 
 Inspect a configuration with `--cfg job` before starting a run. Historical precomputed latent caches are excluded: their index mapping, task, validation fraction and VAE settings must match exactly. The portable launcher refuses an inherited LATENT_CACHE_DIR to avoid silently consuming a stale cache.
 

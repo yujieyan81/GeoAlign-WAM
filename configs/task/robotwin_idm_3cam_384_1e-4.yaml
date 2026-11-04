@@ -2,7 +2,7 @@
 
 defaults:
   - override /data: robotwin
-  - override /model: fastwam_idm
+  - override /model: geoalign_wam_idm
   - _self_
 
 # dataloading

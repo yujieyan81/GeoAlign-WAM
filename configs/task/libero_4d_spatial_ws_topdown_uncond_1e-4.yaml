@@ -1,12 +1,12 @@
 # @package _global_
 # topdown-holey 3-stripe (agentview+eih real + 1 top-down holey), grid 672x448. Model unchanged
-# (fastwam_4d); only data/loader differ. Clone of libero_4d_spatial_ws_5view_uncond_1e-4 pointing at
+# (geoalign_wam_4d); only data/loader differ. Clone of libero_4d_spatial_ws_5view_uncond_1e-4 pointing at
 # the topdown data. Used by build_cache (BUILD_CACHE=1) to pre-encode the VAE latent cache; the encoded
 # input_latents are task-agnostic (same data config -> same windows -> same latents as the LoRA path).
 
 defaults:
   - override /data: libero_4d_spatial_ws_topdown
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 # build_cache collates batch 1 per item regardless; keep small.

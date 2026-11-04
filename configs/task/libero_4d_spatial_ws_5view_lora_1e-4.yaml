@@ -2,7 +2,7 @@
 # 4D holey-orbit 5-view LoRA fine-tune for LIBERO spatial.
 #
 # Important data semantics: this is NOT five independent full observation cameras.
-# The FastWAM input canvas has 6 panels: av_y0..av_y4 + eye_in_hand, each [RGB | PM].
+# The GeoAlignWAM input canvas has 6 panels: av_y0..av_y4 + eye_in_hand, each [RGB | PM].
 # av_y2 (center agentview) and eye_in_hand frame 0 are real observations. The orbit panels
 # av_y0/y1/y3/y4 frame 0 are HOLEY first-frame reprojections from av_y2 visible geometry,
 # following the 4DNeX-style visible-part conditioning used by the existing 5-view full-FT path.
@@ -11,7 +11,7 @@
 
 defaults:
   - override /data: libero_4d_spatial_ws_5view
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 # Conservative default for the large 1344x448 canvas. Launchers may override micro-batch.
@@ -40,7 +40,7 @@ resume: null
 
 wandb:
   enabled: false
-  project: fastwam-4d-libero
+  project: geoalign-wam
   name: fw4d-5view-lora-spatial
   mode: online
 

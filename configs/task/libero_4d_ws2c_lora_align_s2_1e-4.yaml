@@ -5,7 +5,7 @@
 
 defaults:
   - override /data: libero_4d_ws_2cam
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 batch_size: 10   # canvas 2x of 1view -> activation budget of bs20@448; confirm with probe
@@ -41,7 +41,7 @@ resume: null
 
 wandb:
   enabled: false
-  project: fastwam-4d-libero
+  project: geoalign-wam
   name: fw4d-ws2c-lora-align-s2
   mode: online
 

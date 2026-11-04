@@ -1,5 +1,5 @@
 train:
-  _target_: fastwam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
+  _target_: geoalign_wam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
   dataset_dirs:
     - ${oc.env:GEOALIGN_DATA_ROOT,./data}/libero_spatial_4d_lerobot_workspace
     # 4D LIBERO lerobot (Route B, produced by C conversion). Smoke path below; swap to full later.
@@ -36,7 +36,7 @@ train:
   skip_padding_as_possible: false
   concat_multi_camera: "horizontal"
   processor:
-    _target_: fastwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+    _target_: geoalign_wam.datasets.lerobot.processors.geoalign_wam_processor.GeoAlignWAMProcessor
     shape_meta: ${data.train.shape_meta}
     num_obs_steps: ${data.train.num_frames}
     num_output_cameras: 4   # 2 RGB + 2 PM -> stacked & horizontally concatenated to A1
@@ -51,16 +51,16 @@ train:
     norm_exception_mode: null
 
     action_state_merger:
-      _target_: fastwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+      _target_: geoalign_wam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
 
     # list transforms (applied to all 4 image keys). RGB+PM both ToTensor+Resize([224,224]).
     # data stored at 224 -> Resize([224,224]) is a no-op (verified: PM bytes unchanged), so PM is NOT bilinear-smoothed.
     train_transforms:
-      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: geoalign_wam.datasets.lerobot.transforms.image.ToTensor
       - _target_: torchvision.transforms.Resize
         size: [224, 224]
     val_transforms:
-      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: geoalign_wam.datasets.lerobot.transforms.image.ToTensor
       - _target_: torchvision.transforms.Resize
         size: [224, 224]
   text_embedding_cache_dir: ./data/text_embeds_cache/libero

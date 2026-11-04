@@ -1,5 +1,5 @@
 train:
-  _target_: fastwam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
+  _target_: geoalign_wam.datasets.lerobot.robot_video_dataset.RobotVideoDataset
   dataset_dirs:
     - ${oc.env:GEOALIGN_DATA_ROOT,./data}/libero_spatial_4d_lerobot/shard00
     - ${oc.env:GEOALIGN_DATA_ROOT,./data}/libero_spatial_4d_lerobot/shard01
@@ -47,7 +47,7 @@ train:
   skip_padding_as_possible: false
   concat_multi_camera: "horizontal"
   processor:
-    _target_: fastwam.datasets.lerobot.processors.fastwam_processor.FastWAMProcessor
+    _target_: geoalign_wam.datasets.lerobot.processors.geoalign_wam_processor.GeoAlignWAMProcessor
     shape_meta: ${data.train.shape_meta}
     num_obs_steps: ${data.train.num_frames}
     num_output_cameras: 2
@@ -59,20 +59,20 @@ train:
     # action & state normalization
     action_state_transforms: null
     # action_state_transforms:
-    #   - _target_: fastwam.datasets.lerobot.transforms.libero.LiberoTransform
+    #   - _target_: geoalign_wam.datasets.lerobot.transforms.libero.LiberoTransform
     use_stepwise_action_norm: False
     norm_default_mode: min/max
     norm_exception_mode: null
 
     action_state_merger:
-      _target_: fastwam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
+      _target_: geoalign_wam.datasets.lerobot.transforms.action_state_merger.ConcatLeftAlign
 
     train_transforms:
-      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: geoalign_wam.datasets.lerobot.transforms.image.ToTensor
       - _target_: torchvision.transforms.Resize
         size: [224, 224]
     val_transforms:
-      - _target_: fastwam.datasets.lerobot.transforms.image.ToTensor
+      - _target_: geoalign_wam.datasets.lerobot.transforms.image.ToTensor
       - _target_: torchvision.transforms.Resize
         size: [224, 224]
   text_embedding_cache_dir: ./data/text_embeds_cache/libero

@@ -1,10 +1,10 @@
 # @package _global_
-# Multi-view 4D (X+eih): 5 orbit agentviews + eih, grid 1344x448. Model unchanged (fastwam_4d);
+# Multi-view 4D (X+eih): 5 orbit agentviews + eih, grid 1344x448. Model unchanged (geoalign_wam_4d);
 # only data/loader differ. Clone of libero_4d_spatial_workspace_uncond_1e-4 pointing at the 5view data.
 
 defaults:
   - override /data: libero_4d_spatial_ws_5view
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 # dataloading — multi-view canvas is ~3x tokens vs single-view 224x896; start at batch 1 + grad-ckpt.

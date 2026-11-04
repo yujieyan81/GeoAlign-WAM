@@ -1,8 +1,8 @@
 import hydra
 from omegaconf import DictConfig
 
-from fastwam.runtime import run_training
-from fastwam.utils.config_resolvers import register_default_resolvers
+from geoalign_wam.runtime import run_training
+from geoalign_wam.utils.config_resolvers import register_default_resolvers
 
 register_default_resolvers()
 

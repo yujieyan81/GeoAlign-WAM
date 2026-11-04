@@ -2,7 +2,7 @@
 
 defaults:
   - override /data: libero_4d_canon
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 # dataloading

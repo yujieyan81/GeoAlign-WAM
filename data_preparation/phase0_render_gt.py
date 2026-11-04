@@ -1,5 +1,5 @@
 """phase0_libero: replay LIBERO demos -> per-camera RGB + GT-depth isotropic pointmap
-+ action(raw) + proprio(8), FULL episode, frame-aligned. FastWAM 4D Step 1 (Route B).
++ action(raw) + proprio(8), FULL episode, frame-aligned. GeoAlignWAM 4D Step 1 (Route B).
 
 Usage: phase0_libero.py <WORKER> <NWORK> <HDF5> <OUT_DIR>
 Env:   PM_NORM_MODE=perframe_iso|global_iso (default perframe_iso)
@@ -9,9 +9,9 @@ Env:   PM_NORM_MODE=perframe_iso|global_iso (default perframe_iso)
 Notes:
 - env built from bddl (TASK_MAPPING) + set_state per frame; NO stale model_xml (avoids gen-machine asset paths).
 - bddl resolved from HDF5 filename + suite dir (env_args bddl name is stale).
-- geometry uses the validated phase0_human convention (flipud rgb+depth); RGB therefore = flipud(stored). Step2 matches FastWAM flip on both rgb+pm together.
+- geometry uses the validated phase0_human convention (flipud rgb+depth); RGB therefore = flipud(stored). Step2 matches GeoAlignWAM flip on both rgb+pm together.
 - isotropic: ONE center[t]/scale over BOTH cameras (shared) -> consistent base-frame geometry. NEAREST resize for pm, INTER_AREA for rgb.
-- NO 5fps subsample / NO window cut / NO phase2 precompute (FastWAM windows + VAE-encodes on the fly).
+- NO 5fps subsample / NO window cut / NO phase2 precompute (GeoAlignWAM windows + VAE-encodes on the fly).
 """
 import os, json, sys, glob, shutil
 os.environ.setdefault("MUJOCO_GL", "egl")
@@ -71,7 +71,7 @@ PM_WS_SCALE = os.environ.get("PM_WS_SCALE", "")     # workspace mode: fixed isot
 KEEP_NPY = os.environ.get("PM_KEEP_RAW_NPY", "1") == "1"
 VERIFY = os.environ.get("PM_VERIFY_ALIGN") == "1"
 NOOP_MODE = os.environ.get("PM_NOOP_MODE", "trim")   # trim=C4b(default, video-friendly), full=C4c, none=C4a (ablation)
-NUM_FRAMES = 33                                       # FastWAM obs/video window; MIN_FRAMES must >= this AND cover action horizon (num_frames-1). Resync if obs_size/stride/suite change.
+NUM_FRAMES = 33                                       # GeoAlignWAM obs/video window; MIN_FRAMES must >= this AND cover action horizon (num_frames-1). Resync if obs_size/stride/suite change.
 MIN_FRAMES = int(os.environ.get("PM_MIN_FRAMES", str(NUM_FRAMES)))
 
 f = h5py.File(HDF5, "r"); d = f["data"]
@@ -152,7 +152,7 @@ for ddemo in mine:
     if len(keep) == 0:
         print(f"[SKIP] {ddemo} reason=all_noop", flush=True); continue
     states = states[keep]; actions = actions[keep]; proprio = proprio[keep]; T = len(keep)
-    if T < MIN_FRAMES:                                                # too short for FastWAM obs window -> skip + log
+    if T < MIN_FRAMES:                                                # too short for GeoAlignWAM obs window -> skip + log
         print(f"[SKIP] {ddemo} reason=too_short_{T}<{MIN_FRAMES}", flush=True); continue
     rgb_cam = {tag: [] for tag in PANEL_TAGS}; pm_cam = {tag: [] for tag in PANEL_TAGS}
     for t in range(T):

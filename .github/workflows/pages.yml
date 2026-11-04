@@ -15,6 +15,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
+    # Keep public hosting disabled until the owner explicitly authorizes it.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -4,7 +4,7 @@
 
 defaults:
   - override /data: libero_2cam_ws_spatial
-  - override /model: fastwam
+  - override /model: geoalign_wam
   - _self_
 
 batch_size: 10
@@ -32,7 +32,7 @@ resume: null
 
 wandb:
   enabled: false
-  project: fastwam-4d-libero
+  project: geoalign-wam
   name: fw2d-single-lora-spatial
   mode: online
 

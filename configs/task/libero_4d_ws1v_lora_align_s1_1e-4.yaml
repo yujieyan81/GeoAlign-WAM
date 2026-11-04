@@ -6,7 +6,7 @@
 
 defaults:
   - override /data: libero_4d_ws_1view
-  - override /model: fastwam_4d
+  - override /model: geoalign_wam_4d
   - _self_
 
 batch_size: 10
@@ -42,7 +42,7 @@ resume: null
 
 wandb:
   enabled: false
-  project: fastwam-4d-libero
+  project: geoalign-wam
   name: fw4d-ws1v-lora-align-s1
   mode: online
 

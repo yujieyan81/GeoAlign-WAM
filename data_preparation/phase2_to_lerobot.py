@@ -1,9 +1,9 @@
-"""phase2: phase0 multi-view GT -> FastWAM-vendored LeRobot v2.1 (FastWAM-native).
+"""phase2: phase0 multi-view GT -> GeoAlignWAM-vendored LeRobot v2.1 (GeoAlignWAM-native).
 Single-view: 4 keys. Multi-view (X+eih): 12 GT keys (rgb/pm x6, grid order). GT-PM re-iso'd from raw npy.
-FastWAM-native first-frame condition: frame 0 of the ORBIT views (all but av_y2/eih) is baked HOLEY
+GeoAlignWAM-native first-frame condition: frame 0 of the ORBIT views (all but av_y2/eih) is baked HOLEY
 (phase1 ff_rgb/ff_pm reproject); av_y2/eih frame 0 + all frames 1+ stay GT. Model reads frame 0 as the
 first-frame condition (Wan VAE first latent = frame 0 only -> orbit GT in frames 1+ doesn't leak). No cond/mask.
-Opt-2: use vendored LeRobotDataset.create/add_frame/save_episode (== FastWAM reader, max compat),
+Opt-2: use vendored LeRobotDataset.create/add_frame/save_episode (== GeoAlignWAM reader, max compat),
 manually PIL-write each frame image to _get_image_file_path (restore the commented _save_image);
 save_episode's encode_episode_videos then encodes mp4. PM written from RAW npy re-applying iso
 (center/scale from meta) -> uint8 (no double H264). gripper raw -1=open,+1=close -> RLDS 1=open,0=close. center/scale -> extras sidecar.
@@ -16,7 +16,7 @@ from PIL import Image
 import imageio.v3 as iio
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "src"))
-from fastwam.datasets.lerobot.lerobot.lerobot_dataset import LeRobotDataset
+from geoalign_wam.datasets.lerobot.lerobot.lerobot_dataset import LeRobotDataset
 
 ap = argparse.ArgumentParser()
 ap.add_argument("phase0"); ap.add_argument("out"); ap.add_argument("--limit", type=int, default=0)
@@ -42,7 +42,7 @@ if MULTIVIEW:
     PANEL_TAGS = list(_tags)
     IMG_KEYS = [k for t in PANEL_TAGS for k in (f"rgb_{t}", f"pm_{t}")]   # grid order: panel = [rgb, pm] adjacent
     KEY_SRC = {**{f"rgb_{t}": ("rgb", t) for t in PANEL_TAGS}, **{f"pm_{t}": ("pm", t) for t in PANEL_TAGS}}
-    # FastWAM-native: holey views get a HOLEY frame-0 condition (no-leakage); REAL observed views keep GT frame-0.
+    # GeoAlignWAM-native: holey views get a HOLEY frame-0 condition (no-leakage); REAL observed views keep GT frame-0.
     # Observed real panels: 5view -> {av_y2, eye_in_hand}; topdown -> {agentview, eye_in_hand}. Anything else is holey.
     _OBSERVED = {"av_y2", "agentview", "eye_in_hand"}
     ORBIT_SET = set(t for t in PANEL_TAGS if t not in _OBSERVED)
@@ -103,7 +103,7 @@ for ep_idx, sd in enumerate(samples):
                 or hol_rgb_s.dtype != np.uint8 or hol_pm_s.dtype != np.uint8):
             raise ValueError(f"{sd.name}: holey streams bad shape/dtype rgb={hol_rgb_s.shape}/{hol_rgb_s.dtype} pm={hol_pm_s.shape}/{hol_pm_s.dtype} T={T}")
 
-    # FastWAM-native: bake HOLEY first frame into frame 0 of orbit views (av_y2/eih stay GT; frames 1+ all GT).
+    # GeoAlignWAM-native: bake HOLEY first frame into frame 0 of orbit views (av_y2/eih stay GT; frames 1+ all GT).
     # ff_rgb/ff_pm from phase1 (holey reproject of av_y2 frame-0 cloud); holey iso-PM already uint8 [0,255].
     ff_rgb = ff_pm = None
     if ORBIT_SET and (sd / f"ff_rgb_{next(iter(ORBIT_SET))}.png").exists():
@@ -132,7 +132,7 @@ for ep_idx, sd in enumerate(samples):
     _g = actions[:, 6]                                                            # #6
     if not np.all(np.isin(np.round(_g, 3), [-1.0, 1.0])):
         raise ValueError(f"{sd.name}: gripper not in {{-1,1}}: uniq={np.unique(np.round(_g,3))[:6]}")
-    # LIBERO raw uses physical gripper {-1=open,+1=close}; FastWAM/RLDS expects {1=open,0=close}.
+    # LIBERO raw uses physical gripper {-1=open,+1=close}; GeoAlignWAM/RLDS expects {1=open,0=close}.
     actions[:, 6] = (1.0 - _g) / 2.0
 
     def pm_u8(raw, t):  # raw[t] (H,W,3) base XYZ -> iso uint8

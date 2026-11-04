@@ -8,9 +8,9 @@ sys.path.insert(0,str(ROOT/'src'))
 def check():
     from hydra import compose, initialize_config_dir
     from omegaconf import OmegaConf
-    # Import this lightweight file directly; fastwam.utils also imports video IO.
+    # Import this lightweight file directly; geoalign_wam.utils also imports video IO.
     import importlib.util
-    spec=importlib.util.spec_from_file_location('config_resolvers',ROOT/'src/fastwam/utils/config_resolvers.py')
+    spec=importlib.util.spec_from_file_location('config_resolvers',ROOT/'src/geoalign_wam/utils/config_resolvers.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     module.register_default_resolvers()
     errors=[];compiled=0

@@ -2,7 +2,7 @@
 
 defaults:
   - override /data: libero_2cam_spatial_hflip
-  - override /model: fastwam
+  - override /model: geoalign_wam
   - _self_
 
 # dataloading

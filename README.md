@@ -2,13 +2,13 @@
 
 **Geometry-aligned world-action modeling for robotic manipulation.**
 
-[Project page](https://yujieyan81.github.io/GeoAlign-WAM/) · [中文说明](README_zh.md) · [Setup](docs/SETUP.md) · [Data](docs/DATA.md) · [Method](docs/METHOD.md)
+[Private project preview](https://geoalign-wam.yujieyan81.chatgpt.site) · [中文说明](README_zh.md) · [Setup](docs/SETUP.md) · [Data](docs/DATA.md) · [Method](docs/METHOD.md)
 
 <img src="docs/figures/architecture.svg" alt="GeoAlign-WAM architecture" width="100%">
 
-GeoAlign-WAM augments a FastWAM world-action model with robot-base-frame pointmaps and a geometry-to-action alignment objective. A dual-stream video expert models RGB and pointmap futures. An auxiliary head predicts the action flow target from the predicted clean 4D latent, grounding the learned dynamics in action.
+GeoAlign-WAM is a geometry-aligned world-action model for robotic manipulation. It combines robot-base-frame pointmaps with a geometry-to-action alignment objective. A dual-stream video expert models RGB and pointmap futures. An auxiliary head predicts the action flow target from the predicted clean 4D latent, grounding the learned dynamics in action.
 
-This is the initial source release of the migrated research code. The manuscript, author list, model weights and processed datasets have not been released. The website shows selected simulation rollouts, rather than aggregate benchmark claims. See [release status](docs/RELEASE_STATUS.md) for what has actually been checked.
+This is an internal source snapshot while the manuscript is being prepared. The repository and project preview remain private. The manuscript, author list, model weights and processed datasets have not been released. The website shows selected real-world and simulation demonstrations, rather than aggregate benchmark claims. See [release status](docs/RELEASE_STATUS.md) for what has actually been checked.
 
 ## Quick start
 
@@ -55,7 +55,7 @@ Weights are not bundled. The command is an entrypoint example, not a claim that 
 
 | Directory | Contents |
 | --- | --- |
-| `src/fastwam/` | Inherited FastWAM backend, dual-stream model and alignment head |
+| `src/geoalign_wam/` | GeoAlign-WAM model, dual-stream backend and alignment head |
 | `configs/` | Model, data, baseline and alignment training recipes |
 | `scripts/` | Portable train/eval launchers, asset preparation and release checks |
 | `data_preparation/` | LIBERO RGB/pointmap export, reprojection, conversion and latent encoding |
@@ -63,6 +63,14 @@ Weights are not bundled. The command is an entrypoint example, not a claim that 
 | `docs/` | Installation, data conventions, source lineage and editable figures |
 | `website/` | Static project page; serves without a build step |
 
+## Python API and migration
+
+```python
+from geoalign_wam.models.wan22.geoalign_wam import GeoAlignWAM
+```
+
+Model configurations use `geoalign_wam`, `geoalign_wam_4d`, `geoalign_wam_joint`, and `geoalign_wam_idm`. Existing v1 tensor checkpoints remain readable; newly saved adapters use the project format tag. See [migration notes](docs/NAMESPACE_MIGRATION.md).
+
 ## Acknowledgements and license
 
-The implementation builds on [FastWAM](https://github.com/yuantianyuan01/FastWAM), Wan2.2 and LeRobot, with LIBERO for simulation and optional Uni3C/PyTorch3D reprojection. The internal `fastwam` import namespace is retained for checkpoint compatibility. The inherited MIT license and upstream notices are preserved; third-party model weights, datasets and assets retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Original third-party copyrights, licenses and implementation provenance are retained in [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [source lineage](docs/SOURCE_LINEAGE.md). Third-party model weights, datasets and assets retain their own licenses.

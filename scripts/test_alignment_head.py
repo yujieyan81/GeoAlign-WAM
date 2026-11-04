@@ -3,7 +3,7 @@ from pathlib import Path
 import sys, unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import torch
-from fastwam.models.wan22.action_from_4d import ActionFrom4DHead
+from geoalign_wam.models.wan22.action_from_4d import ActionFrom4DHead
 
 class AlignmentHeadTest(unittest.TestCase):
     def setUp(self):

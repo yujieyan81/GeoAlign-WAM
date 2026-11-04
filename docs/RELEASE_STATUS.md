@@ -8,6 +8,20 @@ This repository is an initial code release while the manuscript is being prepare
 
 Additional execution results are recorded in the accompanying `release_validation.json` when available. A passing source/configuration check is not a completed end-to-end reproduction.
 
+## GeoAlign-WAM namespace update (2026-11-04)
+
+The 0.2 update renames the installed Python package, model API, Hydra model
+configs and logging project names together. `scripts/check_namespace.py` checks
+all task compositions and that each local Hydra target exists. The small CPU
+tests in `scripts/test_checkpoint_migration.py` exercise the actual model loader
+with tiny modules: new and historical v1 adapters round-trip exactly, and full
+tensor checkpoints retain their values. These are synthetic compatibility tests,
+not a run with the released model weights or a simulator benchmark.
+
+Public GitHub Pages deployment is explicitly disabled in the workflow while the
+project remains confidential. The source tree contains the current private
+website, including the three real-world demonstration videos.
+
 ## Remaining research validation
 
 - Fresh Linux/CUDA installation, full model loading and a real-data training step.

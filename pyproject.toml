@@ -31,7 +31,7 @@ Homepage = "https://geoalign-wam.yujieyan81.chatgpt.site"
 Repository = "https://github.com/yujieyan81/GeoAlign-WAM"
 
 [tool.setuptools]
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+license-files = ["LICENSE"]
 
 [tool.setuptools.package-dir]
 "" = "src"

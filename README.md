@@ -73,4 +73,4 @@ Model configurations use `geoalign_wam`, `geoalign_wam_4d`, `geoalign_wam_joint`
 
 ## Acknowledgements and license
 
-Original third-party copyrights, licenses and implementation provenance are retained in [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [source lineage](docs/SOURCE_LINEAGE.md). Third-party model weights, datasets and assets retain their own licenses.
+Original third-party copyrights, licenses and implementation provenance are retained in [LICENSE](LICENSE) and [source lineage](docs/SOURCE_LINEAGE.md). Third-party model weights, datasets and assets retain their own licenses.

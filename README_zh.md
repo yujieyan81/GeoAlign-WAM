@@ -8,4 +8,4 @@
 
 当前代码仓库和网页预览均保持私有；论文、作者名单、权重及处理后数据尚未发布。检查范围见 [RELEASE_STATUS.md](docs/RELEASE_STATUS.md)，源码检查不等同于全模型 GPU 复现。网页包含选取的真机及仿真演示，不代表整体成功率。
 
-原始许可证、第三方署名和来源记录分别保留在 [LICENSE](LICENSE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [SOURCE_LINEAGE.md](docs/SOURCE_LINEAGE.md)。
+原始许可证和第三方说明合并在 [LICENSE](LICENSE)，来源记录见 [SOURCE_LINEAGE.md](docs/SOURCE_LINEAGE.md)。

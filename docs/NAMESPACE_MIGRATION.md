@@ -21,5 +21,5 @@ real-robot archive is not merged by this update. Arbitrary pickled whole-model
 objects and old Python import paths are not covered by this compatibility claim.
 
 The original licenses, upstream credits and archival reference patch remain
-intact. Historical provenance is documented in SOURCE_LINEAGE.md and
-THIRD_PARTY_NOTICES.md; it is not an alternative project name.
+intact. Historical provenance is documented in SOURCE_LINEAGE.md and the notices
+appended to LICENSE; it is not an alternative project name.
